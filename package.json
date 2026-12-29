@@ -1,0 +1,19 @@
+{
+  "name": "fan-map",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Phone-first satellite fan map for field demos",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "test": "node scripts/verify-geometry.mjs"
+  },
+  "dependencies": {
+    "maplibre-gl": "^6.23.1"
+  },
+  "devDependencies": {
+    "vite": "^8.4.6"
+  }
+}

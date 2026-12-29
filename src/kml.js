@@ -1,0 +1,140 @@
+import {
+  POINT_A,
+  POINT_B,
+  RAY_LABELS,
+  densifyGreatCircle,
+  densifyRay,
+  rayBearing,
+  rayColor,
+  wrapLon,
+} from './geo.js';
+
+function xmlEscape(s) {
+  return String(s)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+/** KML color is aabbggrr. */
+function kmlColor(css) {
+  if (css === '#FFFFFF') return 'ffffffff';
+  if (css === '#00FFFF') return 'ffffff00';
+  if (css.startsWith('rgb')) {
+    const m = css.match(/(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/);
+    if (m) {
+      const r = Number(m[1]).toString(16).padStart(2, '0');
+      const g = Number(m[2]).toString(16).padStart(2, '0');
+      const b = Number(m[3]).toString(16).padStart(2, '0');
+      return `ff${b}${g}${r}`;
+    }
+  }
+  return 'ffffffff';
+}
+
+function wrapCoord([lon, lat]) {
+  return [wrapLon(lon), lat];
+}
+
+function lineCoords(coords) {
+  return coords.map((c) => {
+    const [lon, lat] = wrapCoord(c);
+    return `${lon.toFixed(7)},${lat.toFixed(7)},0`;
+  }).join(' ');
+}
+
+/** Split a line where wrapped longitude jumps across the antimeridian. */
+function splitAtAntimeridian(coords) {
+  if (!coords.length) return [];
+  const parts = [];
+  let current = [wrapCoord(coords[0])];
+  for (let i = 1; i < coords.length; i++) {
+    const prev = current[current.length - 1];
+    const next = wrapCoord(coords[i]);
+    const nearPole = Math.abs(next[1]) > 85 || Math.abs(prev[1]) > 85;
+    if (Math.abs(next[0] - prev[0]) > 180 || (nearPole && Math.abs(next[0] - prev[0]) > 90)) {
+      if (current.length > 1) parts.push(current);
+      current = [next];
+    } else {
+      current.push(next);
+    }
+  }
+  if (current.length > 1) parts.push(current);
+  return parts;
+}
+
+function linePlacemarks(name, styleUrl, coords) {
+  return splitAtAntimeridian(coords)
+    .map(
+      (part) => `
+    <Placemark>
+      <name>${name}</name>
+      <styleUrl>#${styleUrl}</styleUrl>
+      <LineString>
+        <tessellate>1</tessellate>
+        <coordinates>${lineCoords(part)}</coordinates>
+      </LineString>
+    </Placemark>`,
+    )
+    .join('\n');
+}
+
+export function buildKml({ center, lengthMiles, bearing140 }) {
+  const styles = [];
+  const placemarks = [];
+
+  styles.push(`
+    <Style id="ref">
+      <LineStyle><color>ffffff00</color><width>1.5</width></LineStyle>
+    </Style>
+    <Style id="hiddenIcon">
+      <IconStyle><scale>0</scale></IconStyle>
+      <LabelStyle><scale>1.1</scale></LabelStyle>
+    </Style>`);
+
+  for (const k of RAY_LABELS) {
+    const color = rayColor(k);
+    const width = 1;
+    styles.push(`
+    <Style id="ray${k}">
+      <LineStyle><color>${kmlColor(color)}</color><width>${width}</width></LineStyle>
+    </Style>`);
+    const bearing = rayBearing(k, bearing140);
+    const coords = densifyRay(center, bearing, lengthMiles);
+    placemarks.push(linePlacemarks(String(k), `ray${k}`, coords));
+    const tip = wrapCoord(coords[coords.length - 1]);
+    placemarks.push(`
+    <Placemark>
+      <name>${k}</name>
+      <styleUrl>#hiddenIcon</styleUrl>
+      <Point>
+        <coordinates>${tip[0].toFixed(7)},${tip[1].toFixed(7)},0</coordinates>
+      </Point>
+    </Placemark>`);
+  }
+
+  const ref = densifyGreatCircle(POINT_A, POINT_B);
+  placemarks.push(linePlacemarks('A-B', 'ref', ref));
+  placemarks.push(`
+    <Placemark>
+      <name>A</name>
+      <styleUrl>#hiddenIcon</styleUrl>
+      <Point><coordinates>${POINT_A.lon},${POINT_A.lat},0</coordinates></Point>
+    </Placemark>
+    <Placemark>
+      <name>B</name>
+      <styleUrl>#hiddenIcon</styleUrl>
+      <Point><coordinates>${POINT_B.lon},${POINT_B.lat},0</coordinates></Point>
+    </Placemark>`);
+
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<kml xmlns="http://www.opengis.net/kml/2.2">
+  <Document>
+    <name>${xmlEscape('Fan Map')}</name>
+    ${styles.join('\n')}
+    ${placemarks.join('\n')}
+  </Document>
+</kml>
+`;
+}
