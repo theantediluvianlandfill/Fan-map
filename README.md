@@ -9,4 +9,4 @@ npm install
 npm run build
 ```
 
-Production files are written to `dist/`. The GitHub Pages build uses Vite base `/fan-map/`.
+Production files are written to `dist/`. The GitHub Pages build uses a relative Vite base (`./`) so assets resolve under either `/Fan-map/` or `/fan-map/`.
