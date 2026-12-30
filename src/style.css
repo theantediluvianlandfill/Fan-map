@@ -163,6 +163,11 @@ body {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
+  max-width: 100%;
+}
+
+#slider-buttons .btn {
+  max-width: 100%;
 }
 
 .btn.chip {
@@ -318,5 +323,9 @@ body {
 @media (max-width: 420px) {
   .rotate-steps {
     grid-template-columns: 1fr 1fr;
+  }
+
+  #slider-buttons .btn.chip {
+    padding: 0 10px;
   }
 }

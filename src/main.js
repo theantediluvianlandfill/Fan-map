@@ -11,7 +11,6 @@ import {
   abBearingTowardB,
   buildFanGeoJSON,
   buildReferenceGeoJSON,
-  closestPointOnAB,
   destination,
   distanceToABMiles,
   locked140Bearing,
@@ -32,7 +31,6 @@ const defaultState = () => ({
   length: 250,
   flipped: false,
   lockMode: 'parallel',
-  slideAlong: false,
   freeOffset: 0,
   layer: 'imagery',
   lineWidth: 1,
@@ -45,7 +43,7 @@ function loadState() {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return base;
     const parsed = JSON.parse(raw);
-    return {
+    const next = {
       ...base,
       ...parsed,
       lat: Number.isFinite(parsed.lat) ? parsed.lat : base.lat,
@@ -57,6 +55,8 @@ function loadState() {
       globe: Boolean(parsed.globe),
       freeOffset: snapOffset(parsed.freeOffset),
     };
+    delete next.slideAlong;
+    return next;
   } catch {
     return base;
   }
@@ -69,7 +69,7 @@ function saveState() {
     length: state.length,
     flipped: state.flipped,
     lockMode: state.lockMode,
-    slideAlong: state.slideAlong,
+    slideAlong: false,
     freeOffset: state.freeOffset,
     layer: state.layer,
     lineWidth: state.lineWidth,
@@ -114,15 +114,16 @@ try {
   const raw = localStorage.getItem(STORAGE_KEY);
   if (raw) {
     const parsed = JSON.parse(raw);
-    if (parsed && parsed.lockMode && parsed.lockMode !== 'parallel') saveState();
+    if (parsed && ((parsed.lockMode && parsed.lockMode !== 'parallel') || parsed.slideAlong)) saveState();
   }
 } catch {
   /* ignore unreadable saved state */
 }
 try {
   const params = new URLSearchParams(window.location.search);
-  if (params.has('lockMode')) {
+  if (params.has('lockMode') || params.has('slideAlong')) {
     params.delete('lockMode');
+    params.delete('slideAlong');
     const next = params.toString();
     const url = `${window.location.pathname}${next ? `?${next}` : ''}${window.location.hash}`;
     window.history.replaceState(null, '', url);
@@ -133,7 +134,6 @@ try {
 
 const els = {
   layer: document.getElementById('btn-layer'),
-  slide: document.getElementById('btn-slide'),
   snap: document.getElementById('btn-snap'),
   flip: document.getElementById('btn-flip'),
   rotateBtn: document.getElementById('btn-rotate'),
@@ -142,6 +142,7 @@ const els = {
   rotM001: document.getElementById('btn-rot-m001'),
   rotP001: document.getElementById('btn-rot-p001'),
   rotReset: document.getElementById('btn-rot-reset'),
+  snapGrid: document.getElementById('btn-snap-grid'),
   rotatePop: document.getElementById('rotate-pop'),
   rotateVal: document.getElementById('rotate-val'),
   kml: document.getElementById('btn-kml'),
@@ -380,7 +381,6 @@ function toggleSlider(name) {
 }
 
 function syncControls() {
-  els.slide.classList.toggle('on', state.slideAlong);
   els.flip.classList.toggle('on', state.flipped);
   els.length.value = String(state.length);
   els.lengthVal.textContent = String(Math.round(state.length));
@@ -401,10 +401,8 @@ function setRotationOffset(next) {
 }
 
 function applyCenter(lat, lon) {
-  let next = { lat, lon };
-  if (state.slideAlong) next = closestPointOnAB(next);
-  state.lat = next.lat;
-  state.lon = next.lon;
+  state.lat = lat;
+  state.lon = lon;
   updateFan();
 }
 
@@ -507,12 +505,6 @@ function bindUi() {
     setLayer(state.layer === 'ocean' ? 'imagery' : 'ocean');
     saveState();
   });
-  els.slide.addEventListener('click', () => {
-    state.slideAlong = !state.slideAlong;
-    if (state.slideAlong) applyCenter(state.lat, state.lon);
-    syncControls();
-    saveState();
-  });
   els.snap.addEventListener('click', () => {
     state.lat = DEFAULT_CENTER.lat;
     state.lon = DEFAULT_CENTER.lon;
@@ -564,6 +556,7 @@ function bindUi() {
   els.rotM001.addEventListener('click', () => setRotationOffset(rotationOffset() - 0.01));
   els.rotP001.addEventListener('click', () => setRotationOffset(rotationOffset() + 0.01));
   els.rotReset.addEventListener('click', () => setRotationOffset(0));
+  els.snapGrid.addEventListener('click', () => setRotationOffset(0));
   els.sliderPop.addEventListener('pointerdown', (e) => e.stopPropagation());
   map.getCanvas().addEventListener('pointerdown', () => setOpenSlider(null));
   map.on('dragstart', () => setOpenSlider(null));
