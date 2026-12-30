@@ -181,7 +181,7 @@ body {
   min-width: 118px;
 }
 
-#btn-snap-grid {
+#btn-en-reset {
   white-space: nowrap;
 }
 
@@ -209,10 +209,6 @@ body {
 
 .rotate-steps .btn {
   padding: 0 4px;
-  width: 100%;
-}
-
-#btn-rot-reset {
   width: 100%;
 }
 

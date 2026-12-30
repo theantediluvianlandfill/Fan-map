@@ -19,7 +19,8 @@ import {
 } from './geo.js';
 import { buildKml } from './kml.js';
 
-const STORAGE_KEY = 'fan-map-state-v1';
+const STORAGE_KEY = 'fan-map-state-v2';
+const LEGACY_STORAGE_KEY = 'fan-map-state-v1';
 const IMAGERY_ATTR =
   'Esri, Vantor, Earthstar Geographics, and the GIS User Community';
 const OCEAN_ATTR =
@@ -29,7 +30,7 @@ const defaultState = () => ({
   lat: DEFAULT_CENTER.lat,
   lon: DEFAULT_CENTER.lon,
   length: 250,
-  flipped: false,
+  flipped: true,
   lockMode: 'parallel',
   freeOffset: 0,
   layer: 'imagery',
@@ -37,12 +38,20 @@ const defaultState = () => ({
   globe: false,
 });
 
+function readSavedState() {
+  const current = localStorage.getItem(STORAGE_KEY);
+  if (current) return { raw: current, legacy: false };
+  const legacy = localStorage.getItem(LEGACY_STORAGE_KEY);
+  if (legacy) return { raw: legacy, legacy: true };
+  return null;
+}
+
 function loadState() {
   const base = defaultState();
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return base;
-    const parsed = JSON.parse(raw);
+    const saved = readSavedState();
+    if (!saved) return base;
+    const parsed = JSON.parse(saved.raw);
     const next = {
       ...base,
       ...parsed,
@@ -54,12 +63,22 @@ function loadState() {
       lineWidth: snapLineWidth(parsed.lineWidth),
       globe: Boolean(parsed.globe),
       freeOffset: snapOffset(parsed.freeOffset),
+      // One-time migration: older saves open pointing down. The new default points up.
+      flipped: saved.legacy ? true : typeof parsed.flipped === 'boolean' ? parsed.flipped : base.flipped,
     };
     delete next.slideAlong;
     return next;
   } catch {
     return base;
   }
+}
+
+function explicitFlipParam(params) {
+  if (!params.has('flip')) return null;
+  const value = String(params.get('flip') || '').trim().toLowerCase();
+  if (value === '1' || value === 'true' || value === 'up') return true;
+  if (value === '0' || value === 'false' || value === 'down') return false;
+  return null;
 }
 
 function saveState() {
@@ -111,16 +130,23 @@ function fanIsOffGrid() {
 const state = loadState();
 state.lockMode = 'parallel';
 try {
-  const raw = localStorage.getItem(STORAGE_KEY);
-  if (raw) {
-    const parsed = JSON.parse(raw);
-    if (parsed && ((parsed.lockMode && parsed.lockMode !== 'parallel') || parsed.slideAlong)) saveState();
+  const saved = readSavedState();
+  const parsed = saved ? JSON.parse(saved.raw) : null;
+  const needsRewrite =
+    Boolean(saved?.legacy) ||
+    Boolean(parsed && ((parsed.lockMode && parsed.lockMode !== 'parallel') || parsed.slideAlong));
+  if (needsRewrite) {
+    saveState();
+    localStorage.removeItem(LEGACY_STORAGE_KEY);
   }
 } catch {
   /* ignore unreadable saved state */
 }
 try {
   const params = new URLSearchParams(window.location.search);
+  const flipParam = explicitFlipParam(params);
+  // Share links with no flip param keep the loaded default, which points up after migration.
+  if (flipParam !== null) state.flipped = flipParam;
   if (params.has('lockMode') || params.has('slideAlong')) {
     params.delete('lockMode');
     params.delete('slideAlong');
@@ -141,8 +167,7 @@ const els = {
   rotP1: document.getElementById('btn-rot-p1'),
   rotM001: document.getElementById('btn-rot-m001'),
   rotP001: document.getElementById('btn-rot-p001'),
-  rotReset: document.getElementById('btn-rot-reset'),
-  snapGrid: document.getElementById('btn-snap-grid'),
+  enReset: document.getElementById('btn-en-reset'),
   rotatePop: document.getElementById('rotate-pop'),
   rotateVal: document.getElementById('rotate-val'),
   kml: document.getElementById('btn-kml'),
@@ -555,8 +580,16 @@ function bindUi() {
   els.rotP1.addEventListener('click', () => setRotationOffset(rotationOffset() + 1));
   els.rotM001.addEventListener('click', () => setRotationOffset(rotationOffset() - 0.01));
   els.rotP001.addEventListener('click', () => setRotationOffset(rotationOffset() + 0.01));
-  els.rotReset.addEventListener('click', () => setRotationOffset(0));
-  els.snapGrid.addEventListener('click', () => setRotationOffset(0));
+  els.enReset.addEventListener('click', () => {
+    state.freeOffset = 0;
+    state.lat = DEFAULT_CENTER.lat;
+    state.lon = DEFAULT_CENTER.lon;
+    state.flipped = true;
+    syncControls();
+    updateFan();
+    fitFanInView();
+    saveState();
+  });
   els.sliderPop.addEventListener('pointerdown', (e) => e.stopPropagation());
   map.getCanvas().addEventListener('pointerdown', () => setOpenSlider(null));
   map.on('dragstart', () => setOpenSlider(null));
