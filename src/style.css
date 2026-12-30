@@ -181,6 +181,10 @@ body {
   min-width: 118px;
 }
 
+#btn-snap-grid {
+  white-space: nowrap;
+}
+
 #slider-pop {
   padding-top: 2px;
 }
@@ -326,6 +330,7 @@ body {
   }
 
   #slider-buttons .btn.chip {
-    padding: 0 10px;
+    padding: 0 8px;
+    font-size: 12px;
   }
 }
