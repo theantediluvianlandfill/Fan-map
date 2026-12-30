@@ -7,10 +7,10 @@ export const EARTH_RADIUS_MI = EARTH_RADIUS_KM / KM_PER_MILE;
 export const POINT_A = { lat: 42.250686, lon: -25.003164 };
 export const POINT_B = { lat: 38.929581, lon: -30.956264 };
 
-/** Default 140-ray compass bearing, degrees. */
+/** Default 130-ray compass bearing, degrees. */
 export const DEFAULT_140_BEARING = 233.64;
-/** label k has bearing (k + THETA) mod 360, so ray 140 points at 233.64. */
-export const THETA = DEFAULT_140_BEARING - 140;
+/** label k has bearing (k + THETA) mod 360, so ray 130 points at 233.64. */
+export const THETA = DEFAULT_140_BEARING - 130;
 
 export const RAY_LABELS = [];
 for (let k = 0; k <= 180; k += 10) RAY_LABELS.push(k);
@@ -149,7 +149,7 @@ export function distanceToABMiles(point) {
 
 /**
  * Local compass bearing of the A–B great circle at `point`, oriented A → B.
- * Used so the 140 ray can stay parallel to the reference line.
+ * Used so the 130 ray can stay parallel to the reference line.
  */
 export function abBearingTowardB(point) {
   const p = toVec(point.lat, point.lon);
@@ -176,8 +176,8 @@ export function locked140Bearing(center, lockMode, flipped) {
   return bearing;
 }
 
-export function rayBearing(label, bearing140) {
-  return wrapBearing(label + (bearing140 - 140));
+export function rayBearing(label, bearing130) {
+  return wrapBearing(label + (bearing130 - 130));
 }
 
 /** Keep each longitude within 180° of the previous point, allowing values beyond ±180. */
@@ -279,20 +279,15 @@ export function densifyGreatCircle(a, b, segments = REF_SEGMENTS) {
   return unwrapLine(coords);
 }
 
-/** Displayed label is 10° below the ray's fixed index. Rays themselves do not move. */
-export function displayRayLabel(k) {
-  return (k - 10 + 360) % 360;
+export function rayColor(label) {
+  return label % 20 === 0 ? '#FFFFFF' : 'rgb(230, 30, 30)';
 }
 
-export function rayColor(k) {
-  return displayRayLabel(k) % 20 === 0 ? '#FFFFFF' : 'rgb(230, 30, 30)';
-}
-
-export function buildFanGeoJSON(center, lengthMiles, bearing140, labelsForRays = RAY_LABELS) {
+export function buildFanGeoJSON(center, lengthMiles, bearing130, labelsForRays = RAY_LABELS) {
   const rays = [];
   const labels = [];
   for (const k of labelsForRays) {
-    const bearing = rayBearing(k, bearing140);
+    const bearing = rayBearing(k, bearing130);
     const coords = densifyRay(center, bearing, lengthMiles);
     const tip = coords[coords.length - 1];
     rays.push({
@@ -300,13 +295,13 @@ export function buildFanGeoJSON(center, lengthMiles, bearing140, labelsForRays =
       properties: {
         k,
         color: rayColor(k),
-        highlight: k === 140,
+        highlight: k === 130,
       },
       geometry: lineGeometry(coords),
     });
     labels.push({
       type: 'Feature',
-      properties: { k, text: String(displayRayLabel(k)), highlight: k === 140 },
+      properties: { k, text: String(k), highlight: k === 130 },
       geometry: { type: 'Point', coordinates: tip },
     });
   }

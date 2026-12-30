@@ -8,7 +8,6 @@ import {
   POINT_A,
   POINT_B,
   RAY_LABELS_FULL,
-  displayRayLabel,
   abBearingTowardB,
   buildFanGeoJSON,
   buildReferenceGeoJSON,
@@ -757,9 +756,8 @@ function ensureFanLayers() {
 
   for (const k of RAY_LABELS_FULL) {
     const el = document.createElement('div');
-    const shown = displayRayLabel(k);
-    el.className = 'ray-label' + (shown % 20 ? ' odd' : '') + (k === 140 ? ' highlight' : '');
-    el.textContent = String(shown);
+    el.className = 'ray-label' + (k % 20 ? ' odd' : '') + (k === 130 ? ' highlight' : '');
+    el.textContent = String(k);
     const marker = new maplibregl.Marker({ element: el, anchor: 'center' }).setLngLat([state.lon, state.lat]).addTo(map);
     labelMarkers.set(k, marker);
   }
@@ -1066,7 +1064,7 @@ function fitFanInView() {
   const bearing140 = current140Bearing();
   const tips = [];
   for (const k of currentRayLabels()) {
-    const tip = destination(state.lat, state.lon, k + (bearing140 - 140), milesToKm(state.length));
+    const tip = destination(state.lat, state.lon, k + (bearing140 - 130), milesToKm(state.length));
     tips.push([tip.lon, tip.lat]);
   }
   tips.push([state.lon, state.lat]);

@@ -33,10 +33,10 @@ assert(Math.abs(mid.lat - 40.628332) < 1e-6, 'midpoint lat matches 40.628332');
 assert(Math.abs(mid.lon - -28.053715) < 1e-6, 'midpoint lon matches -28.053715');
 assert(Math.abs(DEFAULT_CENTER.lat - mid.lat) < 1e-12, 'default center is the true midpoint');
 
-assert(Math.abs(THETA - 93.64) < 1e-12, 'theta = 233.64 - 140');
-assert(Math.abs(rayBearing(140, DEFAULT_140_BEARING) - 233.64) < 1e-12, '140 ray bearing is 233.64');
+assert(Math.abs(THETA - 103.64) < 1e-12, 'theta = 233.64 - 130');
+assert(Math.abs(rayBearing(130, DEFAULT_140_BEARING) - 233.64) < 1e-12, '130 ray bearing is 233.64');
 assert(Math.abs(locked140Bearing(mid, 'fixed', false) - 233.64) < 1e-12, 'fixed lock keeps 233.64');
-assert(Math.abs(locked140Bearing(mid, 'fixed', true) - 53.64) < 1e-12, 'flip points 140 ray at 53.64');
+assert(Math.abs(locked140Bearing(mid, 'fixed', true) - 53.64) < 1e-12, 'flip points 130 ray at 53.64');
 
 const mb = bearingDegrees(mid, POINT_B);
 const ma = bearingDegrees(mid, POINT_A);
@@ -59,14 +59,14 @@ for (let i = 0; i <= 32; i++) {
   samples.push({ i, distMi, lat: pt.lat, lon: pt.lon, xt });
 }
 
-console.log('\n140 ray vs A-B great circle, midpoint to B:');
+console.log('\n130 ray vs A-B great circle, midpoint to B:');
 for (const s of samples.filter((_, idx) => idx % 8 === 0)) {
   console.log(
     `  ${s.distMi.toFixed(3)} mi  ${s.lat.toFixed(6)}, ${s.lon.toFixed(6)}  cross-track ${s.xt.toFixed(6)} mi`,
   );
 }
 console.log('Max cross-track (mi):', maxXt.toFixed(6));
-assert(maxXt <= 0.05, `140 ray stays within 0.05 mi of A-B between midpoint and B (max ${maxXt.toFixed(6)} mi)`);
+assert(maxXt <= 0.05, `130 ray stays within 0.05 mi of A-B between midpoint and B (max ${maxXt.toFixed(6)} mi)`);
 
 const ray = densifyRay(mid, 233.64, distMB);
 assert(ray.length === 129, 'ray densified to 128 segments (129 points)');
@@ -92,7 +92,7 @@ for (const part of polarParts) {
 assert(maxStep < 90, `split polar ray longitudes stay continuous (max step ${maxStep.toFixed(3)})`);
 
 const parallel = locked140Bearing(mid, 'parallel', false);
-console.log('Parallel-mode 140 bearing at midpoint:', parallel.toFixed(6));
+console.log('Parallel-mode 130 bearing at midpoint:', parallel.toFixed(6));
 assert(Math.abs(parallel - mb) < 0.05, 'parallel mode at midpoint matches A-B direction');
 
 if (process.exitCode) {
