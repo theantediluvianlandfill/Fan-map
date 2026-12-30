@@ -76,6 +76,9 @@
       <div id="trace-pop" hidden>
         <button type="button" id="btn-trace-undo" class="btn chip">Undo last</button>
         <button type="button" id="btn-trace-clear" class="btn chip">Clear all traces</button>
+        <button type="button" id="btn-trace-save-file" class="btn chip">Save traces</button>
+        <button type="button" id="btn-trace-load-file" class="btn chip">Load traces</button>
+        <input id="trace-file" type="file" accept=".json,application/json" hidden />
       </div>
       <div id="readout">
         <div id="readout-center">40.62833, -28.05372</div>
@@ -92,6 +95,15 @@
         <button type="button" id="btn-trace-save" class="btn">Save</button>
         <button type="button" id="btn-trace-cancel" class="btn">Cancel</button>
         <button type="button" id="btn-trace-delete" class="btn" hidden>Delete</button>
+      </div>
+    </div>
+
+    <div id="trace-load-dialog" hidden>
+      <p id="trace-load-message">Load these traces?</p>
+      <div class="trace-dialog-actions">
+        <button type="button" id="btn-trace-replace" class="btn">Replace current traces</button>
+        <button type="button" id="btn-trace-add" class="btn">Add to current traces</button>
+        <button type="button" id="btn-trace-load-cancel" class="btn">Cancel</button>
       </div>
     </div>
 

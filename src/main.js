@@ -230,6 +230,14 @@ const els = {
   tracePop: document.getElementById('trace-pop'),
   traceUndo: document.getElementById('btn-trace-undo'),
   traceClear: document.getElementById('btn-trace-clear'),
+  traceSaveFile: document.getElementById('btn-trace-save-file'),
+  traceLoadFile: document.getElementById('btn-trace-load-file'),
+  traceFile: document.getElementById('trace-file'),
+  traceLoadDialog: document.getElementById('trace-load-dialog'),
+  traceLoadMessage: document.getElementById('trace-load-message'),
+  traceReplace: document.getElementById('btn-trace-replace'),
+  traceAdd: document.getElementById('btn-trace-add'),
+  traceLoadCancel: document.getElementById('btn-trace-load-cancel'),
   traceDialog: document.getElementById('trace-dialog'),
   traceLabel: document.getElementById('trace-label'),
   traceSave: document.getElementById('btn-trace-save'),
@@ -506,6 +514,139 @@ function undoLastTrace() {
   traces.pop();
   saveTraces();
   renderTraces();
+}
+
+const TRACE_FILE_FORMAT = 'fan-map-traces';
+const TRACE_FILE_VERSION = 1;
+let pendingLoadedTraces = null;
+
+function traceFileName(date = new Date()) {
+  const pad = (n) => String(n).padStart(2, '0');
+  return `fan-map-traces-${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}-${pad(date.getHours())}${pad(date.getMinutes())}.json`;
+}
+
+function downloadAttributeSupported() {
+  const anchor = document.createElement('a');
+  if (!('download' in anchor)) return false;
+  const ua = navigator.userAgent || '';
+  const iOS = /iP(hone|ad|od)/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  return !iOS;
+}
+
+function downloadBlob(blob, name) {
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = name;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  URL.revokeObjectURL(url);
+}
+
+function saveTracesFile() {
+  const payload = {
+    format: TRACE_FILE_FORMAT,
+    version: TRACE_FILE_VERSION,
+    savedAt: new Date().toISOString(),
+    traces: traces.map((trace, order) => ({
+      id: trace.id,
+      order,
+      start: { lat: trace.start.lat, lon: trace.start.lon },
+      end: { lat: trace.end.lat, lon: trace.end.lon },
+      label: trace.label,
+    })),
+  };
+  const name = traceFileName();
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+  const file = new File([blob], name, { type: 'application/json' });
+  const canShareFile = Boolean(navigator.share && navigator.canShare && navigator.canShare({ files: [file] }));
+  if (!downloadAttributeSupported() && canShareFile) {
+    navigator.share({ files: [file], title: name }).catch(() => downloadBlob(blob, name));
+    return;
+  }
+  downloadBlob(blob, name);
+}
+
+function parseTraceFile(text) {
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw new Error('That file is not valid JSON.');
+  }
+  if (!parsed || parsed.format !== TRACE_FILE_FORMAT || parsed.version !== TRACE_FILE_VERSION || !Array.isArray(parsed.traces)) {
+    throw new Error('That file is not a Fan Map traces file.');
+  }
+  return parsed.traces.map((item, index) => {
+    const start = item?.start;
+    const end = item?.end;
+    const lat1 = Number(start?.lat);
+    const lon1 = Number(start?.lon);
+    const lat2 = Number(end?.lat);
+    const lon2 = Number(end?.lon);
+    if (![lat1, lon1, lat2, lon2].every(Number.isFinite)) {
+      throw new Error('That traces file has a segment with missing coordinates.');
+    }
+    if (Math.abs(lat1) > 90 || Math.abs(lat2) > 90 || Math.abs(lon1) > 180 || Math.abs(lon2) > 180) {
+      throw new Error('That traces file has a coordinate outside the map.');
+    }
+    return {
+      id: String(item.id || `trace-${index + 1}`),
+      order: Number.isFinite(Number(item.order)) ? Number(item.order) : index,
+      start: { lat: lat1, lon: lon1 },
+      end: { lat: lat2, lon: lon2 },
+      label: String(item.label || '').slice(0, 40),
+    };
+  }).sort((a, b) => a.order - b.order).map(({ order, ...trace }) => trace);
+}
+
+function closeTraceLoadDialog() {
+  pendingLoadedTraces = null;
+  els.traceLoadDialog.hidden = true;
+}
+
+function openTraceLoadDialog(loaded) {
+  pendingLoadedTraces = loaded;
+  els.traceLoadMessage.textContent = `Load ${loaded.length} trace${loaded.length === 1 ? '' : 's'}?`;
+  els.traceLoadDialog.hidden = false;
+}
+
+function applyLoadedTraces(mode) {
+  if (!pendingLoadedTraces) return;
+  const loaded = pendingLoadedTraces.map((trace) => ({
+    id: trace.id,
+    start: { lat: trace.start.lat, lon: trace.start.lon },
+    end: { lat: trace.end.lat, lon: trace.end.lon },
+    label: trace.label,
+  }));
+  if (mode === 'replace') {
+    traces = loaded;
+  } else {
+    const used = new Set(traces.map((trace) => trace.id));
+    for (const trace of loaded) {
+      let id = trace.id;
+      if (used.has(id)) id = `${id}-added-${Date.now()}-${used.size}`;
+      used.add(id);
+      traces.push({ ...trace, id });
+    }
+  }
+  saveTraces();
+  closeTraceLoadDialog();
+  renderTraces();
+}
+
+async function loadTracesFile(file) {
+  if (!file) return;
+  try {
+    const text = await file.text();
+    const loaded = parseTraceFile(text);
+    openTraceLoadDialog(loaded);
+  } catch (error) {
+    toast(error.message || 'That traces file could not be read.');
+  } finally {
+    els.traceFile.value = '';
+  }
 }
 
 function clearAllTraces() {
@@ -892,6 +1033,13 @@ function bindUi() {
   });
   els.traceUndo.addEventListener('click', undoLastTrace);
   els.traceClear.addEventListener('click', clearAllTraces);
+  els.traceSaveFile.addEventListener('click', saveTracesFile);
+  els.traceLoadFile.addEventListener('click', () => els.traceFile.click());
+  els.traceFile.addEventListener('change', () => loadTracesFile(els.traceFile.files && els.traceFile.files[0]));
+  els.traceReplace.addEventListener('click', () => applyLoadedTraces('replace'));
+  els.traceAdd.addEventListener('click', () => applyLoadedTraces('add'));
+  els.traceLoadCancel.addEventListener('click', closeTraceLoadDialog);
+  els.traceLoadDialog.addEventListener('pointerdown', (event) => event.stopPropagation());
   els.traceSave.addEventListener('click', saveTraceDialog);
   els.traceCancel.addEventListener('click', cancelTraceDialog);
   els.traceDelete.addEventListener('click', deleteEditingTrace);

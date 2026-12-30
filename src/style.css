@@ -212,8 +212,30 @@ body {
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
 }
 
-#trace-dialog[hidden] {
+#trace-dialog[hidden],
+#trace-load-dialog[hidden] {
   display: none !important;
+}
+
+#trace-load-dialog {
+  position: fixed;
+  left: 12px;
+  right: 12px;
+  bottom: calc(12px + var(--safe-bottom));
+  z-index: 9;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 12px;
+  background: #10202c;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+
+#trace-load-message {
+  margin: 0;
+  font-size: 14px;
+  color: var(--text);
 }
 
 #trace-dialog label {
