@@ -4,6 +4,7 @@ import {
   densifyGreatCircle,
   densifyRay,
   rayBearing,
+  displayRayLabel,
   rayColor,
   wrapLon,
 } from './geo.js';
@@ -108,11 +109,12 @@ export function buildKml({ center, lengthMiles, bearing140, labels, mode, traces
     </Style>`);
     const bearing = rayBearing(k, bearing140);
     const coords = densifyRay(center, bearing, lengthMiles);
-    placemarks.push(linePlacemarks(String(k), `ray${k}`, coords));
+    const shown = displayRayLabel(k);
+    placemarks.push(linePlacemarks(String(shown), `ray${k}`, coords));
     const tip = wrapCoord(coords[coords.length - 1]);
     placemarks.push(`
     <Placemark>
-      <name>${k}</name>
+      <name>${shown}</name>
       <styleUrl>#hiddenIcon</styleUrl>
       <Point>
         <coordinates>${tip[0].toFixed(7)},${tip[1].toFixed(7)},0</coordinates>

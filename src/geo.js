@@ -279,8 +279,13 @@ export function densifyGreatCircle(a, b, segments = REF_SEGMENTS) {
   return unwrapLine(coords);
 }
 
-export function rayColor(label) {
-  return label % 20 === 0 ? '#FFFFFF' : 'rgb(230, 30, 30)';
+/** Displayed label is 10° below the ray's fixed index. Rays themselves do not move. */
+export function displayRayLabel(k) {
+  return (k - 10 + 360) % 360;
+}
+
+export function rayColor(k) {
+  return displayRayLabel(k) % 20 === 0 ? '#FFFFFF' : 'rgb(230, 30, 30)';
 }
 
 export function buildFanGeoJSON(center, lengthMiles, bearing140, labelsForRays = RAY_LABELS) {
@@ -301,7 +306,7 @@ export function buildFanGeoJSON(center, lengthMiles, bearing140, labelsForRays =
     });
     labels.push({
       type: 'Feature',
-      properties: { k, text: String(k), highlight: k === 140 },
+      properties: { k, text: String(displayRayLabel(k)), highlight: k === 140 },
       geometry: { type: 'Point', coordinates: tip },
     });
   }
