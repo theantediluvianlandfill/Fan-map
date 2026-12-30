@@ -33,7 +33,6 @@ const defaultState = () => ({
   flipped: false,
   lockMode: 'fixed',
   slideAlong: false,
-  freeRotate: false,
   freeOffset: 0,
   layer: 'imagery',
   lineWidth: 1,
@@ -56,6 +55,7 @@ function loadState() {
       layer: parsed.layer === 'ocean' ? 'ocean' : 'imagery',
       lineWidth: snapLineWidth(parsed.lineWidth),
       globe: Boolean(parsed.globe),
+      freeOffset: snapOffset(parsed.freeOffset),
     };
   } catch {
     return base;
@@ -70,7 +70,6 @@ function saveState() {
     flipped: state.flipped,
     lockMode: state.lockMode,
     slideAlong: state.slideAlong,
-    freeRotate: state.freeRotate,
     freeOffset: state.freeOffset,
     layer: state.layer,
     lineWidth: state.lineWidth,
@@ -89,6 +88,26 @@ function snapLineWidth(value) {
   return clamp(Math.round(n * 2) / 2, 0.5, 4);
 }
 
+function wrapOffset(deg) {
+  return ((deg + 180) % 360 + 360) % 360 - 180;
+}
+
+function snapOffset(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return 0;
+  let d = Math.round(wrapOffset(n) * 100) / 100;
+  if (Object.is(d, -0) || Math.abs(d) < 0.001) d = 0;
+  return d;
+}
+
+function rotationOffset() {
+  return snapOffset(state.freeOffset);
+}
+
+function fanIsOffGrid() {
+  return rotationOffset() !== 0;
+}
+
 const state = loadState();
 
 const els = {
@@ -98,6 +117,13 @@ const els = {
   snap: document.getElementById('btn-snap'),
   flip: document.getElementById('btn-flip'),
   rotateBtn: document.getElementById('btn-rotate'),
+  rotM1: document.getElementById('btn-rot-m1'),
+  rotP1: document.getElementById('btn-rot-p1'),
+  rotM001: document.getElementById('btn-rot-m001'),
+  rotP001: document.getElementById('btn-rot-p001'),
+  rotReset: document.getElementById('btn-rot-reset'),
+  rotatePop: document.getElementById('rotate-pop'),
+  rotateVal: document.getElementById('rotate-val'),
   kml: document.getElementById('btn-kml'),
   copy: document.getElementById('btn-copy'),
   share: document.getElementById('btn-share'),
@@ -113,12 +139,7 @@ const els = {
   sliderPop: document.getElementById('slider-pop'),
   lengthPop: document.getElementById('length-pop'),
   widthPop: document.getElementById('width-pop'),
-  angleBtn: document.getElementById('btn-angle'),
-  rotateRow: document.getElementById('rotate-row'),
-  rotate: document.getElementById('rotate'),
-  rotateVal: document.getElementById('rotate-val'),
   handle: document.getElementById('handle'),
-  rotateHandle: document.getElementById('rotate-handle'),
   readoutCenter: document.getElementById('readout-center'),
   readoutBearing: document.getElementById('readout-bearing'),
   readoutDist: document.getElementById('readout-dist'),
@@ -146,9 +167,8 @@ function applyProjection() {
 }
 
 function current140Bearing() {
-  let bearing = locked140Bearing({ lat: state.lat, lon: state.lon }, state.lockMode, state.flipped);
-  if (state.freeRotate) bearing = wrapBearing(bearing + state.freeOffset);
-  return bearing;
+  const bearing = locked140Bearing({ lat: state.lat, lon: state.lon }, state.lockMode, state.flipped);
+  return wrapBearing(bearing + rotationOffset());
 }
 
 function currentCenter() {
@@ -285,11 +305,17 @@ function updateFan() {
   if (!map.getSource('rays')) return;
   const bearing140 = current140Bearing();
   const fan = buildFanGeoJSON(currentCenter(), state.length, bearing140);
+  const offGrid = fanIsOffGrid();
+  if (offGrid) {
+    for (const feature of fan.rays.features) feature.properties.color = '#ffe14a';
+  }
   if (import.meta.env.DEV) window.__fanRays = fan.rays;
   map.getSource('rays').setData(fan.rays);
   for (const f of fan.labels.features) {
     const marker = labelMarkers.get(f.properties.k);
-    if (marker) marker.setLngLat(f.geometry.coordinates);
+    if (!marker) continue;
+    marker.setLngLat(f.geometry.coordinates);
+    marker.getElement().classList.toggle('offgrid', offGrid);
   }
   placeHandle();
   updateReadout();
@@ -299,37 +325,28 @@ function placeHandle() {
   const p = map.project([state.lon, state.lat]);
   els.handle.style.left = `${p.x}px`;
   els.handle.style.top = `${p.y}px`;
-  if (state.freeRotate) {
-    const tip = destination(state.lat, state.lon, current140Bearing(), milesToKm(Math.min(state.length, 80)));
-    const tp = map.project([tip.lon, tip.lat]);
-    els.rotateHandle.style.left = `${tp.x}px`;
-    els.rotateHandle.style.top = `${tp.y}px`;
-  }
 }
 
 function updateReadout() {
   const bearing = current140Bearing();
   const dist = distanceToABMiles(currentCenter());
   els.readoutCenter.textContent = `${state.lat.toFixed(5)}, ${state.lon.toFixed(5)}`;
-  let bearingText = `140 ray ${bearing.toFixed(2)}°`;
-  if (state.freeRotate) bearingText += `  ·  angle ${state.freeOffset.toFixed(1)}°`;
-  els.readoutBearing.textContent = bearingText;
+  els.readoutBearing.textContent = `140 ray ${bearing.toFixed(2)}°`;
   els.readoutDist.textContent = `${dist.toFixed(2)} mi from line`;
 }
 
 let openSlider = null;
 
 function setOpenSlider(name) {
-  if (name === 'angle' && !state.freeRotate) name = null;
   openSlider = name;
   els.sliderPop.hidden = !name;
   els.lengthPop.hidden = name !== 'length';
   els.widthPop.hidden = name !== 'width';
-  els.rotateRow.hidden = name !== 'angle';
+  els.rotatePop.hidden = name !== 'rotate';
   const buttons = [
     ['length', els.lengthBtn],
     ['width', els.widthBtn],
-    ['angle', els.angleBtn],
+    ['rotate', els.rotateBtn],
   ];
   for (const [key, btn] of buttons) {
     const on = name === key;
@@ -344,10 +361,9 @@ function toggleSlider(name) {
 
 function syncControls() {
   els.lock.textContent = state.lockMode === 'parallel' ? 'Lock: parallel to line' : 'Lock: fixed bearing';
-  els.lock.classList.toggle('on', !state.freeRotate);
+  els.lock.classList.toggle('on', true);
   els.slide.classList.toggle('on', state.slideAlong);
   els.flip.classList.toggle('on', state.flipped);
-  els.rotateBtn.classList.toggle('on', state.freeRotate);
   els.length.value = String(state.length);
   els.lengthVal.textContent = String(Math.round(state.length));
   els.lengthBtn.textContent = `Length ${Math.round(state.length)} mi`;
@@ -356,12 +372,14 @@ function syncControls() {
   els.widthBtn.textContent = `Width ${state.lineWidth} px`;
   els.globe.classList.toggle('on', state.globe);
   els.globe.textContent = state.globe ? 'Flat map' : 'Globe view';
-  els.angleBtn.hidden = !state.freeRotate;
-  els.angleBtn.textContent = `Angle ${state.freeOffset.toFixed(1)}°`;
-  if (!state.freeRotate && openSlider === 'angle') setOpenSlider(null);
-  els.rotateHandle.hidden = !state.freeRotate;
-  els.rotate.value = String(state.freeOffset);
-  els.rotateVal.textContent = state.freeOffset.toFixed(1);
+  els.rotateVal.textContent = rotationOffset().toFixed(2);
+}
+
+function setRotationOffset(next) {
+  state.freeOffset = snapOffset(next);
+  syncControls();
+  updateFan();
+  saveState();
 }
 
 function applyCenter(lat, lon) {
@@ -466,68 +484,12 @@ function bindHandleDrag() {
   els.handle.addEventListener('pointercancel', stop);
 }
 
-function bindRotateDrag() {
-  let dragging = false;
-
-  const onMove = (e) => {
-    if (!dragging) return;
-    e.preventDefault();
-    const rect = map.getCanvas().getBoundingClientRect();
-    const ll = map.unproject([e.clientX - rect.left, e.clientY - rect.top]);
-    const pointerBearing = bearingFromCenter(ll);
-    const locked = locked140Bearing(currentCenter(), state.lockMode, state.flipped);
-    state.freeOffset = wrapOffset(pointerBearing - locked);
-    syncControls();
-    updateFan();
-  };
-
-  const stop = (e) => {
-    if (!dragging) return;
-    dragging = false;
-    map.dragPan.enable();
-    try {
-      els.rotateHandle.releasePointerCapture(e.pointerId);
-    } catch {
-      /* already released */
-    }
-    saveState();
-  };
-
-  els.rotateHandle.addEventListener('pointerdown', (e) => {
-    e.preventDefault();
-    e.stopPropagation();
-    setOpenSlider(null);
-    dragging = true;
-    map.dragPan.disable();
-    els.rotateHandle.setPointerCapture(e.pointerId);
-  });
-  els.rotateHandle.addEventListener('pointermove', onMove);
-  els.rotateHandle.addEventListener('pointerup', stop);
-  els.rotateHandle.addEventListener('pointercancel', stop);
-}
-
-function bearingFromCenter(ll) {
-  const center = currentCenter();
-  const lat1 = (center.lat * Math.PI) / 180;
-  const lat2 = (ll.lat * Math.PI) / 180;
-  const dLon = ((ll.lng - center.lon) * Math.PI) / 180;
-  const y = Math.sin(dLon) * Math.cos(lat2);
-  const x = Math.cos(lat1) * Math.sin(lat2) - Math.sin(lat1) * Math.cos(lat2) * Math.cos(dLon);
-  return wrapBearing((Math.atan2(y, x) * 180) / Math.PI);
-}
-
-function wrapOffset(deg) {
-  let d = ((deg + 180) % 360 + 360) % 360 - 180;
-  return d;
-}
-
 function bindUi() {
   els.layer.addEventListener('click', () => {
     setLayer(state.layer === 'ocean' ? 'imagery' : 'ocean');
     saveState();
   });
   els.lock.addEventListener('click', () => {
-    if (state.freeRotate) return;
     state.lockMode = state.lockMode === 'fixed' ? 'parallel' : 'fixed';
     syncControls();
     updateFan();
@@ -547,13 +509,6 @@ function bindUi() {
   });
   els.flip.addEventListener('click', () => {
     state.flipped = !state.flipped;
-    syncControls();
-    updateFan();
-    saveState();
-  });
-  els.rotateBtn.addEventListener('click', () => {
-    state.freeRotate = !state.freeRotate;
-    if (!state.freeRotate) state.freeOffset = 0;
     syncControls();
     updateFan();
     saveState();
@@ -589,16 +544,14 @@ function bindUi() {
     updateFan();
   });
   els.length.addEventListener('change', saveState);
-  els.rotate.addEventListener('input', () => {
-    state.freeOffset = Number(els.rotate.value);
-    els.rotateVal.textContent = state.freeOffset.toFixed(1);
-    els.angleBtn.textContent = `Angle ${state.freeOffset.toFixed(1)}°`;
-    updateFan();
-  });
-  els.rotate.addEventListener('change', saveState);
   els.lengthBtn.addEventListener('click', () => toggleSlider('length'));
   els.widthBtn.addEventListener('click', () => toggleSlider('width'));
-  els.angleBtn.addEventListener('click', () => toggleSlider('angle'));
+  els.rotateBtn.addEventListener('click', () => toggleSlider('rotate'));
+  els.rotM1.addEventListener('click', () => setRotationOffset(rotationOffset() - 1));
+  els.rotP1.addEventListener('click', () => setRotationOffset(rotationOffset() + 1));
+  els.rotM001.addEventListener('click', () => setRotationOffset(rotationOffset() - 0.01));
+  els.rotP001.addEventListener('click', () => setRotationOffset(rotationOffset() + 0.01));
+  els.rotReset.addEventListener('click', () => setRotationOffset(0));
   els.sliderPop.addEventListener('pointerdown', (e) => e.stopPropagation());
   map.getCanvas().addEventListener('pointerdown', () => setOpenSlider(null));
   map.on('dragstart', () => setOpenSlider(null));
@@ -641,7 +594,6 @@ map.on('load', () => {
   updateFan();
   fitFanInView();
   bindHandleDrag();
-  bindRotateDrag();
   bindUi();
 });
 

@@ -37,7 +37,6 @@
         <button type="button" id="btn-slide" class="btn">Slide along line only</button>
         <button type="button" id="btn-snap" class="btn">Snap back to line</button>
         <button type="button" id="btn-flip" class="btn">Flip</button>
-        <button type="button" id="btn-rotate" class="btn">Free rotate</button>
         <button type="button" id="btn-kml" class="btn">Download KML</button>
         <button type="button" id="btn-copy" class="btn">Copy KML</button>
         <button type="button" id="btn-share" class="btn">Share</button>
@@ -46,7 +45,6 @@
     </header>
 
     <div id="handle" role="slider" aria-label="Fan center" tabindex="0"></div>
-    <div id="rotate-handle" hidden aria-label="Rotate fan"></div>
 
     <footer id="bottom">
       <div id="slider-pop" hidden>
@@ -58,15 +56,21 @@
           <span>Line width <strong id="line-width-val">1</strong> px</span>
           <input id="line-width" type="range" min="0.5" max="4" step="0.5" value="1" />
         </label>
-        <label class="slider-row" id="rotate-row" for="rotate" hidden>
-          <span>Angle <strong id="rotate-val">0</strong>°</span>
-          <input id="rotate" type="range" min="-180" max="180" step="0.1" value="0" />
-        </label>
+        <div id="rotate-pop" hidden>
+          <div class="rotate-offset">Rotation offset <strong id="rotate-val">0.00</strong>°</div>
+          <div class="rotate-steps">
+            <button type="button" id="btn-rot-m1" class="btn chip">−1°</button>
+            <button type="button" id="btn-rot-p1" class="btn chip">+1°</button>
+            <button type="button" id="btn-rot-m001" class="btn chip">−0.01°</button>
+            <button type="button" id="btn-rot-p001" class="btn chip">+0.01°</button>
+          </div>
+          <button type="button" id="btn-rot-reset" class="btn chip">Reset to locked angle</button>
+        </div>
       </div>
       <div id="slider-buttons">
         <button type="button" id="btn-length" class="btn chip" aria-expanded="false" aria-controls="length-pop">Length 250 mi</button>
         <button type="button" id="btn-width" class="btn chip" aria-expanded="false" aria-controls="width-pop">Width 1 px</button>
-        <button type="button" id="btn-angle" class="btn chip" aria-expanded="false" aria-controls="rotate-row" hidden>Angle 0°</button>
+        <button type="button" id="btn-rotate" class="btn chip" aria-expanded="false" aria-controls="rotate-pop">Rotate</button>
       </div>
       <div id="readout">
         <div id="readout-center">40.62833, -28.05372</div>
