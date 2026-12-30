@@ -106,8 +106,14 @@ const els = {
   zoomOut: document.getElementById('btn-zoom-out'),
   length: document.getElementById('length'),
   lengthVal: document.getElementById('length-val'),
+  lengthBtn: document.getElementById('btn-length'),
   lineWidth: document.getElementById('line-width'),
   lineWidthVal: document.getElementById('line-width-val'),
+  widthBtn: document.getElementById('btn-width'),
+  sliderPop: document.getElementById('slider-pop'),
+  lengthPop: document.getElementById('length-pop'),
+  widthPop: document.getElementById('width-pop'),
+  angleBtn: document.getElementById('btn-angle'),
   rotateRow: document.getElementById('rotate-row'),
   rotate: document.getElementById('rotate'),
   rotateVal: document.getElementById('rotate-val'),
@@ -311,6 +317,31 @@ function updateReadout() {
   els.readoutDist.textContent = `${dist.toFixed(2)} mi from line`;
 }
 
+let openSlider = null;
+
+function setOpenSlider(name) {
+  if (name === 'angle' && !state.freeRotate) name = null;
+  openSlider = name;
+  els.sliderPop.hidden = !name;
+  els.lengthPop.hidden = name !== 'length';
+  els.widthPop.hidden = name !== 'width';
+  els.rotateRow.hidden = name !== 'angle';
+  const buttons = [
+    ['length', els.lengthBtn],
+    ['width', els.widthBtn],
+    ['angle', els.angleBtn],
+  ];
+  for (const [key, btn] of buttons) {
+    const on = name === key;
+    btn.classList.toggle('on', on);
+    btn.setAttribute('aria-expanded', on ? 'true' : 'false');
+  }
+}
+
+function toggleSlider(name) {
+  setOpenSlider(openSlider === name ? null : name);
+}
+
 function syncControls() {
   els.lock.textContent = state.lockMode === 'parallel' ? 'Lock: parallel to line' : 'Lock: fixed bearing';
   els.lock.classList.toggle('on', !state.freeRotate);
@@ -319,11 +350,15 @@ function syncControls() {
   els.rotateBtn.classList.toggle('on', state.freeRotate);
   els.length.value = String(state.length);
   els.lengthVal.textContent = String(Math.round(state.length));
+  els.lengthBtn.textContent = `Length ${Math.round(state.length)} mi`;
   els.lineWidth.value = String(state.lineWidth);
   els.lineWidthVal.textContent = String(state.lineWidth);
+  els.widthBtn.textContent = `Width ${state.lineWidth} px`;
   els.globe.classList.toggle('on', state.globe);
   els.globe.textContent = state.globe ? 'Flat map' : 'Globe view';
-  els.rotateRow.hidden = !state.freeRotate;
+  els.angleBtn.hidden = !state.freeRotate;
+  els.angleBtn.textContent = `Angle ${state.freeOffset.toFixed(1)}°`;
+  if (!state.freeRotate && openSlider === 'angle') setOpenSlider(null);
   els.rotateHandle.hidden = !state.freeRotate;
   els.rotate.value = String(state.freeOffset);
   els.rotateVal.textContent = state.freeOffset.toFixed(1);
@@ -420,6 +455,7 @@ function bindHandleDrag() {
   els.handle.addEventListener('pointerdown', (e) => {
     e.preventDefault();
     e.stopPropagation();
+    setOpenSlider(null);
     dragging = true;
     els.handle.classList.add('dragging');
     map.dragPan.disable();
@@ -460,6 +496,7 @@ function bindRotateDrag() {
   els.rotateHandle.addEventListener('pointerdown', (e) => {
     e.preventDefault();
     e.stopPropagation();
+    setOpenSlider(null);
     dragging = true;
     map.dragPan.disable();
     els.rotateHandle.setPointerCapture(e.pointerId);
@@ -539,6 +576,7 @@ function bindUi() {
   els.lineWidth.addEventListener('input', () => {
     state.lineWidth = snapLineWidth(els.lineWidth.value);
     els.lineWidthVal.textContent = String(state.lineWidth);
+    els.widthBtn.textContent = `Width ${state.lineWidth} px`;
     applyLineWidths();
   });
   els.lineWidth.addEventListener('change', saveState);
@@ -547,15 +585,23 @@ function bindUi() {
   els.length.addEventListener('input', () => {
     state.length = clamp(Number(els.length.value), 25, 1000);
     els.lengthVal.textContent = String(Math.round(state.length));
+    els.lengthBtn.textContent = `Length ${Math.round(state.length)} mi`;
     updateFan();
   });
   els.length.addEventListener('change', saveState);
   els.rotate.addEventListener('input', () => {
     state.freeOffset = Number(els.rotate.value);
     els.rotateVal.textContent = state.freeOffset.toFixed(1);
+    els.angleBtn.textContent = `Angle ${state.freeOffset.toFixed(1)}°`;
     updateFan();
   });
   els.rotate.addEventListener('change', saveState);
+  els.lengthBtn.addEventListener('click', () => toggleSlider('length'));
+  els.widthBtn.addEventListener('click', () => toggleSlider('width'));
+  els.angleBtn.addEventListener('click', () => toggleSlider('angle'));
+  els.sliderPop.addEventListener('pointerdown', (e) => e.stopPropagation());
+  map.getCanvas().addEventListener('pointerdown', () => setOpenSlider(null));
+  map.on('dragstart', () => setOpenSlider(null));
 }
 
 function fitFanInView() {
