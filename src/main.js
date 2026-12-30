@@ -580,16 +580,7 @@ function bindUi() {
   els.rotP1.addEventListener('click', () => setRotationOffset(rotationOffset() + 1));
   els.rotM001.addEventListener('click', () => setRotationOffset(rotationOffset() - 0.01));
   els.rotP001.addEventListener('click', () => setRotationOffset(rotationOffset() + 0.01));
-  els.enReset.addEventListener('click', () => {
-    state.freeOffset = 0;
-    state.lat = DEFAULT_CENTER.lat;
-    state.lon = DEFAULT_CENTER.lon;
-    state.flipped = true;
-    syncControls();
-    updateFan();
-    fitFanInView();
-    saveState();
-  });
+  els.enReset.addEventListener('click', () => setRotationOffset(0));
   els.sliderPop.addEventListener('pointerdown', (e) => e.stopPropagation());
   map.getCanvas().addEventListener('pointerdown', () => setOpenSlider(null));
   map.on('dragstart', () => setOpenSlider(null));
