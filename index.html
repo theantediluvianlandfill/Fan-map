@@ -49,7 +49,7 @@
       <div id="slider-pop" hidden>
         <label class="slider-row" id="length-pop" for="length" hidden>
           <span>Length <strong id="length-val">250</strong> mi</span>
-          <input id="length" type="range" min="25" max="1000" step="1" value="250" />
+          <input id="length" type="range" min="0" max="10000" step="1" value="0" aria-valuemin="25" aria-valuemax="2000" aria-valuenow="250" />
         </label>
         <label class="slider-row" id="width-pop" for="line-width" hidden>
           <span>Line width <strong id="line-width-val">1</strong> px</span>
@@ -70,6 +70,12 @@
         <button type="button" id="btn-width" class="btn chip" aria-expanded="false" aria-controls="width-pop">Width 1 px</button>
         <button type="button" id="btn-rotate" class="btn chip" aria-expanded="false" aria-controls="rotate-pop">Rotate</button>
         <button type="button" id="btn-en-reset" class="btn chip">EN Reset</button>
+        <button type="button" id="btn-trace" class="btn chip" aria-pressed="false">Trace: Off</button>
+        <button type="button" id="btn-trace-options" class="btn chip" hidden>Trace options</button>
+      </div>
+      <div id="trace-pop" hidden>
+        <button type="button" id="btn-trace-undo" class="btn chip">Undo last</button>
+        <button type="button" id="btn-trace-clear" class="btn chip">Clear all traces</button>
       </div>
       <div id="readout">
         <div id="readout-center">40.62833, -28.05372</div>
@@ -78,6 +84,16 @@
       </div>
       <div id="attrib"></div>
     </footer>
+
+    <div id="trace-dialog" hidden>
+      <label for="trace-label">Trace label</label>
+      <input id="trace-label" type="text" maxlength="40" enterkeyhint="done" autocomplete="off" />
+      <div class="trace-dialog-actions">
+        <button type="button" id="btn-trace-save" class="btn">Save</button>
+        <button type="button" id="btn-trace-cancel" class="btn">Cancel</button>
+        <button type="button" id="btn-trace-delete" class="btn" hidden>Delete</button>
+      </div>
+    </div>
 
     <div id="toast" role="status" aria-live="polite"></div>
     <script type="module" src="/src/main.js"></script>

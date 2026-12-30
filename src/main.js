@@ -11,7 +11,9 @@ import {
   abBearingTowardB,
   buildFanGeoJSON,
   buildReferenceGeoJSON,
+  buildTraceGeoJSON,
   destination,
+  greatCircleMidpoint,
   distanceToABMiles,
   locked140Bearing,
   milesToKm,
@@ -21,6 +23,11 @@ import {
 import { buildKml } from './kml.js';
 
 const STORAGE_KEY = 'fan-map-state-v3';
+const TRACE_KEY = 'fan-map-traces-v1';
+const LENGTH_MIN = 25;
+const LENGTH_MAX = 2000;
+const LENGTH_SLIDER_MAX = 10000;
+const TRACE_COLOR = '#ff4fd8';
 const PREVIOUS_STORAGE_KEYS = ['fan-map-state-v2', 'fan-map-state-v1'];
 const FAN_MODES = ['up', 'down', '360'];
 const IMAGERY_ATTR =
@@ -73,7 +80,7 @@ function loadState() {
       ...parsed,
       lat: Number.isFinite(parsed.lat) ? parsed.lat : base.lat,
       lon: Number.isFinite(parsed.lon) ? parsed.lon : base.lon,
-      length: clamp(Number(parsed.length) || 250, 25, 1000),
+      length: clampLength(parsed.length),
       lockMode: 'parallel',
       layer: parsed.layer === 'ocean' ? 'ocean' : 'imagery',
       lineWidth: snapLineWidth(parsed.lineWidth),
@@ -134,6 +141,22 @@ function clamp(n, a, b) {
   return Math.max(a, Math.min(b, n));
 }
 
+function clampLength(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return 250;
+  return clamp(Math.round(n), LENGTH_MIN, LENGTH_MAX);
+}
+
+function lengthToSlider(miles) {
+  const eased = (clampLength(miles) - LENGTH_MIN) / (LENGTH_MAX - LENGTH_MIN);
+  return Math.round(Math.pow(eased, 1 / 1.7) * LENGTH_SLIDER_MAX);
+}
+
+function sliderToLength(raw) {
+  const t = clamp(Number(raw) || 0, 0, LENGTH_SLIDER_MAX) / LENGTH_SLIDER_MAX;
+  return clampLength(LENGTH_MIN + (LENGTH_MAX - LENGTH_MIN) * Math.pow(t, 1.7));
+}
+
 function snapLineWidth(value) {
   const n = Number(value);
   if (!Number.isFinite(n)) return 1;
@@ -179,6 +202,7 @@ try {
   const params = new URLSearchParams(window.location.search);
   const modeParam = modeFromParams(params);
   if (modeParam) state.fanMode = modeParam;
+  if (params.has('length')) state.length = clampLength(params.get('length'));
   if (params.has('lockMode') || params.has('slideAlong') || params.has('flip')) {
     params.delete('lockMode');
     params.delete('slideAlong');
@@ -201,6 +225,16 @@ const els = {
   rotM001: document.getElementById('btn-rot-m001'),
   rotP001: document.getElementById('btn-rot-p001'),
   enReset: document.getElementById('btn-en-reset'),
+  traceBtn: document.getElementById('btn-trace'),
+  traceOptionsBtn: document.getElementById('btn-trace-options'),
+  tracePop: document.getElementById('trace-pop'),
+  traceUndo: document.getElementById('btn-trace-undo'),
+  traceClear: document.getElementById('btn-trace-clear'),
+  traceDialog: document.getElementById('trace-dialog'),
+  traceLabel: document.getElementById('trace-label'),
+  traceSave: document.getElementById('btn-trace-save'),
+  traceCancel: document.getElementById('btn-trace-cancel'),
+  traceDelete: document.getElementById('btn-trace-delete'),
   rotatePop: document.getElementById('rotate-pop'),
   rotateVal: document.getElementById('rotate-val'),
   kml: document.getElementById('btn-kml'),
@@ -311,6 +345,202 @@ if (import.meta.env.DEV) window.__fanMap = map;
 const labelMarkers = new Map();
 const endMarkers = [];
 
+let traceOn = false;
+let traces = loadTraces();
+let pendingStart = null;
+let pendingSegment = null;
+let editingTraceId = null;
+let traceOptionsOpen = false;
+const traceMarkers = [];
+
+function loadTraces() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(TRACE_KEY) || '[]');
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .map((item, index) => {
+        const start = item?.start;
+        const end = item?.end;
+        if (!start || !end) return null;
+        const lat1 = Number(start.lat);
+        const lon1 = Number(start.lon);
+        const lat2 = Number(end.lat);
+        const lon2 = Number(end.lon);
+        if (![lat1, lon1, lat2, lon2].every(Number.isFinite)) return null;
+        return {
+          id: String(item.id || `trace-${index + 1}`),
+          start: { lat: lat1, lon: lon1 },
+          end: { lat: lat2, lon: lon2 },
+          label: String(item.label || '').slice(0, 40),
+        };
+      })
+      .filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
+function saveTraces() {
+  localStorage.setItem(TRACE_KEY, JSON.stringify(traces));
+}
+
+function clearTraceMarkers() {
+  while (traceMarkers.length) traceMarkers.pop().remove();
+}
+
+function addTraceMarker(lngLat, element) {
+  const marker = new maplibregl.Marker({ element, anchor: 'center' }).setLngLat(lngLat).addTo(map);
+  traceMarkers.push(marker);
+  return marker;
+}
+
+function renderTraces() {
+  const drawn = pendingSegment
+    ? [...traces, { id: 'pending', start: pendingSegment.start, end: pendingSegment.end }]
+    : traces;
+  if (map.getSource('traces')) map.getSource('traces').setData(buildTraceGeoJSON(drawn));
+  clearTraceMarkers();
+  for (const trace of traces) {
+    for (const point of [trace.start, trace.end]) {
+      const pin = document.createElement('div');
+      pin.className = 'trace-pin';
+      addTraceMarker([point.lon, point.lat], pin);
+    }
+    const mid = greatCircleMidpoint(trace.start, trace.end);
+    const label = document.createElement('button');
+    label.type = 'button';
+    label.className = 'trace-label';
+    label.textContent = trace.label || 'Trace';
+    label.addEventListener('click', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      openTraceDialog({ editId: trace.id });
+    });
+    addTraceMarker([mid.lon, mid.lat], label);
+  }
+  if (pendingStart) {
+    const pin = document.createElement('div');
+    pin.className = 'trace-pin';
+    addTraceMarker([pendingStart.lon, pendingStart.lat], pin);
+  }
+  if (pendingSegment) {
+    for (const point of [pendingSegment.start, pendingSegment.end]) {
+      const pin = document.createElement('div');
+      pin.className = 'trace-pin';
+      addTraceMarker([point.lon, point.lat], pin);
+    }
+  }
+}
+
+function placeTraceDialog() {
+  const dialog = els.traceDialog;
+  const viewport = window.visualViewport;
+  if (!viewport) {
+    dialog.style.bottom = '';
+    return;
+  }
+  const keyboard = Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop);
+  dialog.style.bottom = `${Math.round(keyboard + 12)}px`;
+}
+
+function closeTraceDialog() {
+  els.traceDialog.hidden = true;
+  pendingSegment = null;
+  editingTraceId = null;
+  els.traceDelete.hidden = true;
+  renderTraces();
+}
+
+function openTraceDialog({ editId = null, segment = null } = {}) {
+  editingTraceId = editId;
+  pendingSegment = segment;
+  const existing = editId ? traces.find((trace) => trace.id === editId) : null;
+  els.traceLabel.value = existing ? existing.label : '';
+  els.traceDelete.hidden = !existing;
+  els.traceDialog.hidden = false;
+  placeTraceDialog();
+  renderTraces();
+  els.traceLabel.focus();
+}
+
+function cancelTraceDialog() {
+  // Cancel drops an unsaved segment. An edit keeps the saved segment unchanged.
+  closeTraceDialog();
+}
+
+function saveTraceDialog() {
+  const label = els.traceLabel.value.trim().slice(0, 40);
+  if (editingTraceId) {
+    const trace = traces.find((item) => item.id === editingTraceId);
+    if (trace) trace.label = label || trace.label;
+  } else if (pendingSegment) {
+    traces.push({
+      id: `trace-${Date.now()}`,
+      start: pendingSegment.start,
+      end: pendingSegment.end,
+      label: label || 'Trace',
+    });
+  }
+  saveTraces();
+  closeTraceDialog();
+}
+
+function deleteEditingTrace() {
+  if (!editingTraceId) return;
+  traces = traces.filter((trace) => trace.id !== editingTraceId);
+  saveTraces();
+  closeTraceDialog();
+}
+
+function undoLastTrace() {
+  if (pendingSegment || !els.traceDialog.hidden) {
+    closeTraceDialog();
+    return;
+  }
+  if (pendingStart) {
+    pendingStart = null;
+    renderTraces();
+    return;
+  }
+  if (!traces.length) return;
+  traces.pop();
+  saveTraces();
+  renderTraces();
+}
+
+function clearAllTraces() {
+  if (!traces.length && !pendingStart && !pendingSegment) return;
+  if (!window.confirm('Clear all traces?')) return;
+  traces = [];
+  pendingStart = null;
+  saveTraces();
+  closeTraceDialog();
+}
+
+function setTraceOn(next) {
+  traceOn = next;
+  if (!traceOn) {
+    pendingStart = null;
+    traceOptionsOpen = false;
+    els.tracePop.hidden = true;
+  }
+  syncControls();
+  renderTraces();
+}
+
+function onTraceMapClick(event) {
+  if (!traceOn || !els.traceDialog.hidden) return;
+  const point = { lat: event.lngLat.lat, lon: event.lngLat.lng };
+  if (!pendingStart) {
+    pendingStart = point;
+    renderTraces();
+    return;
+  }
+  const segment = { start: pendingStart, end: point };
+  pendingStart = null;
+  openTraceDialog({ segment });
+}
+
 function setLayer(layer) {
   state.layer = layer;
   const ocean = layer === 'ocean';
@@ -328,6 +558,7 @@ function ensureFanLayers() {
   const ref = buildReferenceGeoJSON();
   map.addSource('rays', { type: 'geojson', data: fan.rays });
   map.addSource('reference', { type: 'geojson', data: ref.line });
+  map.addSource('traces', { type: 'geojson', data: buildTraceGeoJSON(traces) });
 
   map.addLayer({
     id: 'ray-halo',
@@ -357,6 +588,27 @@ function ensureFanLayers() {
     paint: {
       'line-color': '#00FFFF',
       'line-width': state.lineWidth + 0.5,
+    },
+    layout: { 'line-cap': 'round', 'line-join': 'round' },
+  });
+  map.addLayer({
+    id: 'trace-halo',
+    type: 'line',
+    source: 'traces',
+    paint: {
+      'line-color': '#000000',
+      'line-width': 5,
+      'line-opacity': 0.7,
+    },
+    layout: { 'line-cap': 'round', 'line-join': 'round' },
+  });
+  map.addLayer({
+    id: 'trace-line',
+    type: 'line',
+    source: 'traces',
+    paint: {
+      'line-color': TRACE_COLOR,
+      'line-width': 3,
     },
     layout: { 'line-cap': 'round', 'line-join': 'round' },
   });
@@ -444,9 +696,14 @@ function toggleSlider(name) {
 
 function syncControls() {
   els.fanMode.textContent = `Fan: ${fanModeLabel()}`;
-  els.length.value = String(state.length);
+  els.length.value = String(lengthToSlider(state.length));
+  els.length.setAttribute('aria-valuenow', String(Math.round(state.length)));
   els.lengthVal.textContent = String(Math.round(state.length));
   els.lengthBtn.textContent = `Length ${Math.round(state.length)} mi`;
+  els.traceBtn.textContent = traceOn ? 'Trace: On' : 'Trace: Off';
+  els.traceBtn.classList.toggle('on', traceOn);
+  els.traceBtn.setAttribute('aria-pressed', traceOn ? 'true' : 'false');
+  els.traceOptionsBtn.hidden = !traceOn;
   els.lineWidth.value = String(state.lineWidth);
   els.lineWidthVal.textContent = String(state.lineWidth);
   els.widthBtn.textContent = `Width ${state.lineWidth} px`;
@@ -511,6 +768,7 @@ function currentKml() {
     bearing140: current140Bearing(),
     labels: currentRayLabels(),
     mode: state.fanMode,
+    traces,
   });
 }
 
@@ -590,6 +848,7 @@ function bindUi() {
   els.share.addEventListener('click', async () => {
     const share = new URL(window.location.href);
     share.searchParams.set('mode', state.fanMode);
+    share.searchParams.set('length', String(Math.round(state.length)));
     share.searchParams.delete('flip');
     const ok = await copyText(share.toString());
     toast(ok ? 'Link copied' : 'Could not copy link');
@@ -610,9 +869,10 @@ function bindUi() {
   els.zoomIn.addEventListener('click', () => map.zoomIn());
   els.zoomOut.addEventListener('click', () => map.zoomOut());
   els.length.addEventListener('input', () => {
-    state.length = clamp(Number(els.length.value), 25, 1000);
-    els.lengthVal.textContent = String(Math.round(state.length));
-    els.lengthBtn.textContent = `Length ${Math.round(state.length)} mi`;
+    state.length = sliderToLength(els.length.value);
+    els.length.setAttribute('aria-valuenow', String(state.length));
+    els.lengthVal.textContent = String(state.length);
+    els.lengthBtn.textContent = `Length ${state.length} mi`;
     updateFan();
   });
   els.length.addEventListener('change', saveState);
@@ -624,9 +884,31 @@ function bindUi() {
   els.rotM001.addEventListener('click', () => setRotationOffset(rotationOffset() - 0.01));
   els.rotP001.addEventListener('click', () => setRotationOffset(rotationOffset() + 0.01));
   els.enReset.addEventListener('click', () => setRotationOffset(0));
+  els.traceBtn.addEventListener('click', () => setTraceOn(!traceOn));
+  els.traceOptionsBtn.addEventListener('click', () => {
+    traceOptionsOpen = !traceOptionsOpen;
+    els.tracePop.hidden = !traceOptionsOpen;
+    setOpenSlider(null);
+  });
+  els.traceUndo.addEventListener('click', undoLastTrace);
+  els.traceClear.addEventListener('click', clearAllTraces);
+  els.traceSave.addEventListener('click', saveTraceDialog);
+  els.traceCancel.addEventListener('click', cancelTraceDialog);
+  els.traceDelete.addEventListener('click', deleteEditingTrace);
+  els.traceLabel.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      saveTraceDialog();
+    }
+  });
+  els.traceDialog.addEventListener('pointerdown', (event) => event.stopPropagation());
+  els.tracePop.addEventListener('pointerdown', (event) => event.stopPropagation());
   els.sliderPop.addEventListener('pointerdown', (e) => e.stopPropagation());
   map.getCanvas().addEventListener('pointerdown', () => setOpenSlider(null));
   map.on('dragstart', () => setOpenSlider(null));
+  map.on('click', onTraceMapClick);
+  window.visualViewport?.addEventListener('resize', placeTraceDialog);
+  window.visualViewport?.addEventListener('scroll', placeTraceDialog);
 }
 
 function fitFanInView() {
@@ -664,6 +946,7 @@ map.on('load', () => {
   applyLineWidths();
   syncControls();
   updateFan();
+  renderTraces();
   fitFanInView();
   bindHandleDrag();
   bindUi();

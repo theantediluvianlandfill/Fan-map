@@ -311,6 +311,17 @@ export function buildFanGeoJSON(center, lengthMiles, bearing140, labelsForRays =
   };
 }
 
+export function buildTraceGeoJSON(traces) {
+  return {
+    type: 'FeatureCollection',
+    features: (traces || []).map((trace) => ({
+      type: 'Feature',
+      properties: { id: trace.id },
+      geometry: lineGeometry(densifyGreatCircle(trace.start, trace.end)),
+    })),
+  };
+}
+
 export function buildReferenceGeoJSON() {
   return {
     line: {

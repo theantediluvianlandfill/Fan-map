@@ -20,6 +20,12 @@ function xmlEscape(s) {
 function kmlColor(css) {
   if (css === '#FFFFFF') return 'ffffffff';
   if (css === '#00FFFF') return 'ffffff00';
+  if (typeof css === 'string' && /^#[0-9a-fA-F]{6}$/.test(css)) {
+    const r = css.slice(1, 3);
+    const g = css.slice(3, 5);
+    const b = css.slice(5, 7);
+    return `ff${b}${g}${r}`.toLowerCase();
+  }
   if (css.startsWith('rgb')) {
     const m = css.match(/(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/);
     if (m) {
@@ -79,7 +85,7 @@ function linePlacemarks(name, styleUrl, coords) {
     .join('\n');
 }
 
-export function buildKml({ center, lengthMiles, bearing140, labels, mode }) {
+export function buildKml({ center, lengthMiles, bearing140, labels, mode, traces = [] }) {
   const styles = [];
   const placemarks = [];
   const modeName = mode === '360' ? '360°' : mode === 'down' ? 'Down' : 'Up';
@@ -112,6 +118,16 @@ export function buildKml({ center, lengthMiles, bearing140, labels, mode }) {
         <coordinates>${tip[0].toFixed(7)},${tip[1].toFixed(7)},0</coordinates>
       </Point>
     </Placemark>`);
+  }
+
+  styles.push(`
+    <Style id="trace">
+      <LineStyle><color>${kmlColor('#FF4FD8')}</color><width>3</width></LineStyle>
+    </Style>`);
+  for (const trace of traces) {
+    const name = trace.label || 'Trace';
+    const coords = densifyGreatCircle(trace.start, trace.end);
+    placemarks.push(linePlacemarks(xmlEscape(name), 'trace', coords));
   }
 
   const ref = densifyGreatCircle(POINT_A, POINT_B);
