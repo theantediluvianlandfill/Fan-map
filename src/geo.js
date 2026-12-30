@@ -15,6 +15,13 @@ export const THETA = DEFAULT_140_BEARING - 140;
 export const RAY_LABELS = [];
 for (let k = 0; k <= 180; k += 10) RAY_LABELS.push(k);
 
+export const RAY_LABELS_FULL = [];
+for (let k = 0; k < 360; k += 10) RAY_LABELS_FULL.push(k);
+
+export function rayLabelsForMode(mode) {
+  return mode === '360' ? RAY_LABELS_FULL : RAY_LABELS;
+}
+
 export const RAY_SEGMENTS = 128;
 export const REF_SEGMENTS = 128;
 const POLE_LAT = 89.999;
@@ -276,10 +283,10 @@ export function rayColor(label) {
   return label % 20 === 0 ? '#FFFFFF' : 'rgb(230, 30, 30)';
 }
 
-export function buildFanGeoJSON(center, lengthMiles, bearing140) {
+export function buildFanGeoJSON(center, lengthMiles, bearing140, labelsForRays = RAY_LABELS) {
   const rays = [];
   const labels = [];
-  for (const k of RAY_LABELS) {
+  for (const k of labelsForRays) {
     const bearing = rayBearing(k, bearing140);
     const coords = densifyRay(center, bearing, lengthMiles);
     const tip = coords[coords.length - 1];

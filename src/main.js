@@ -7,7 +7,7 @@ import {
   DEFAULT_CENTER,
   POINT_A,
   POINT_B,
-  RAY_LABELS,
+  RAY_LABELS_FULL,
   abBearingTowardB,
   buildFanGeoJSON,
   buildReferenceGeoJSON,
@@ -15,12 +15,14 @@ import {
   distanceToABMiles,
   locked140Bearing,
   milesToKm,
+  rayLabelsForMode,
   wrapBearing,
 } from './geo.js';
 import { buildKml } from './kml.js';
 
-const STORAGE_KEY = 'fan-map-state-v2';
-const LEGACY_STORAGE_KEY = 'fan-map-state-v1';
+const STORAGE_KEY = 'fan-map-state-v3';
+const PREVIOUS_STORAGE_KEYS = ['fan-map-state-v2', 'fan-map-state-v1'];
+const FAN_MODES = ['up', 'down', '360'];
 const IMAGERY_ATTR =
   'Esri, Vantor, Earthstar Geographics, and the GIS User Community';
 const OCEAN_ATTR =
@@ -30,7 +32,7 @@ const defaultState = () => ({
   lat: DEFAULT_CENTER.lat,
   lon: DEFAULT_CENTER.lon,
   length: 250,
-  flipped: true,
+  fanMode: 'up',
   lockMode: 'parallel',
   freeOffset: 0,
   layer: 'imagery',
@@ -38,11 +40,25 @@ const defaultState = () => ({
   globe: false,
 });
 
+function normalizeFanMode(value) {
+  const mode = String(value || '').trim().toLowerCase();
+  return FAN_MODES.includes(mode) ? mode : null;
+}
+
+function modeFromSaved(parsed) {
+  const mode = normalizeFanMode(parsed.mode || parsed.fanMode);
+  if (mode) return mode;
+  if (typeof parsed.flipped === 'boolean') return parsed.flipped ? 'up' : 'down';
+  return 'up';
+}
+
 function readSavedState() {
   const current = localStorage.getItem(STORAGE_KEY);
-  if (current) return { raw: current, legacy: false };
-  const legacy = localStorage.getItem(LEGACY_STORAGE_KEY);
-  if (legacy) return { raw: legacy, legacy: true };
+  if (current) return { raw: current, key: STORAGE_KEY };
+  for (const key of PREVIOUS_STORAGE_KEYS) {
+    const raw = localStorage.getItem(key);
+    if (raw) return { raw, key };
+  }
   return null;
 }
 
@@ -63,22 +79,38 @@ function loadState() {
       lineWidth: snapLineWidth(parsed.lineWidth),
       globe: Boolean(parsed.globe),
       freeOffset: snapOffset(parsed.freeOffset),
-      // One-time migration: older saves open pointing down. The new default points up.
-      flipped: saved.legacy ? true : typeof parsed.flipped === 'boolean' ? parsed.flipped : base.flipped,
+      fanMode: modeFromSaved(parsed),
     };
     delete next.slideAlong;
+    delete next.flipped;
     return next;
   } catch {
     return base;
   }
 }
 
-function explicitFlipParam(params) {
+function modeFromParams(params) {
+  const mode = normalizeFanMode(params.get('mode'));
+  if (mode) return mode;
   if (!params.has('flip')) return null;
   const value = String(params.get('flip') || '').trim().toLowerCase();
-  if (value === '1' || value === 'true' || value === 'up') return true;
-  if (value === '0' || value === 'false' || value === 'down') return false;
+  if (value === '1' || value === 'true' || value === 'up') return 'up';
+  if (value === '0' || value === 'false' || value === 'down') return 'down';
   return null;
+}
+
+function fanModeLabel(mode = state.fanMode) {
+  if (mode === 'down') return 'Down';
+  if (mode === '360') return '360°';
+  return 'Up';
+}
+
+function currentRayLabels() {
+  return rayLabelsForMode(state.fanMode);
+}
+
+function fanPointsUp() {
+  return state.fanMode !== 'down';
 }
 
 function saveState() {
@@ -86,7 +118,8 @@ function saveState() {
     lat: state.lat,
     lon: state.lon,
     length: state.length,
-    flipped: state.flipped,
+    fanMode: state.fanMode,
+    mode: state.fanMode,
     lockMode: state.lockMode,
     slideAlong: false,
     freeOffset: state.freeOffset,
@@ -133,23 +166,23 @@ try {
   const saved = readSavedState();
   const parsed = saved ? JSON.parse(saved.raw) : null;
   const needsRewrite =
-    Boolean(saved?.legacy) ||
-    Boolean(parsed && ((parsed.lockMode && parsed.lockMode !== 'parallel') || parsed.slideAlong));
+    Boolean(saved && saved.key !== STORAGE_KEY) ||
+    Boolean(parsed && ((parsed.lockMode && parsed.lockMode !== 'parallel') || parsed.slideAlong || !normalizeFanMode(parsed.mode || parsed.fanMode)));
   if (needsRewrite) {
     saveState();
-    localStorage.removeItem(LEGACY_STORAGE_KEY);
+    for (const key of PREVIOUS_STORAGE_KEYS) localStorage.removeItem(key);
   }
 } catch {
   /* ignore unreadable saved state */
 }
 try {
   const params = new URLSearchParams(window.location.search);
-  const flipParam = explicitFlipParam(params);
-  // Share links with no flip param keep the loaded default, which points up after migration.
-  if (flipParam !== null) state.flipped = flipParam;
-  if (params.has('lockMode') || params.has('slideAlong')) {
+  const modeParam = modeFromParams(params);
+  if (modeParam) state.fanMode = modeParam;
+  if (params.has('lockMode') || params.has('slideAlong') || params.has('flip')) {
     params.delete('lockMode');
     params.delete('slideAlong');
+    params.delete('flip');
     const next = params.toString();
     const url = `${window.location.pathname}${next ? `?${next}` : ''}${window.location.hash}`;
     window.history.replaceState(null, '', url);
@@ -161,7 +194,7 @@ try {
 const els = {
   layer: document.getElementById('btn-layer'),
   snap: document.getElementById('btn-snap'),
-  flip: document.getElementById('btn-flip'),
+  fanMode: document.getElementById('btn-fan-mode'),
   rotateBtn: document.getElementById('btn-rotate'),
   rotM1: document.getElementById('btn-rot-m1'),
   rotP1: document.getElementById('btn-rot-p1'),
@@ -213,7 +246,7 @@ function applyProjection() {
 }
 
 function current140Bearing() {
-  const bearing = locked140Bearing({ lat: state.lat, lon: state.lon }, 'parallel', state.flipped);
+  const bearing = locked140Bearing({ lat: state.lat, lon: state.lon }, 'parallel', fanPointsUp());
   return wrapBearing(bearing + rotationOffset());
 }
 
@@ -291,7 +324,7 @@ function setLayer(layer) {
 
 function ensureFanLayers() {
   if (map.getSource('rays')) return;
-  const fan = buildFanGeoJSON(currentCenter(), state.length, current140Bearing());
+  const fan = buildFanGeoJSON(currentCenter(), state.length, current140Bearing(), currentRayLabels());
   const ref = buildReferenceGeoJSON();
   map.addSource('rays', { type: 'geojson', data: fan.rays });
   map.addSource('reference', { type: 'geojson', data: ref.line });
@@ -328,7 +361,7 @@ function ensureFanLayers() {
     layout: { 'line-cap': 'round', 'line-join': 'round' },
   });
 
-  for (const k of RAY_LABELS) {
+  for (const k of RAY_LABELS_FULL) {
     const el = document.createElement('div');
     el.className = 'ray-label' + (k % 20 ? ' odd' : '') + (k === 140 ? ' highlight' : '');
     el.textContent = String(k);
@@ -350,7 +383,11 @@ function ensureFanLayers() {
 function updateFan() {
   if (!map.getSource('rays')) return;
   const bearing140 = current140Bearing();
-  const fan = buildFanGeoJSON(currentCenter(), state.length, bearing140);
+  const fan = buildFanGeoJSON(currentCenter(), state.length, bearing140, currentRayLabels());
+  const active = new Set(currentRayLabels());
+  for (const [k, marker] of labelMarkers) {
+    marker.getElement().style.display = active.has(k) ? '' : 'none';
+  }
   const offGrid = fanIsOffGrid();
   if (offGrid) {
     for (const feature of fan.rays.features) feature.properties.color = '#ffe14a';
@@ -406,7 +443,7 @@ function toggleSlider(name) {
 }
 
 function syncControls() {
-  els.flip.classList.toggle('on', state.flipped);
+  els.fanMode.textContent = `Fan: ${fanModeLabel()}`;
   els.length.value = String(state.length);
   els.lengthVal.textContent = String(Math.round(state.length));
   els.lengthBtn.textContent = `Length ${Math.round(state.length)} mi`;
@@ -472,6 +509,8 @@ function currentKml() {
     center: currentCenter(),
     lengthMiles: state.length,
     bearing140: current140Bearing(),
+    labels: currentRayLabels(),
+    mode: state.fanMode,
   });
 }
 
@@ -536,8 +575,9 @@ function bindUi() {
     updateFan();
     saveState();
   });
-  els.flip.addEventListener('click', () => {
-    state.flipped = !state.flipped;
+  els.fanMode.addEventListener('click', () => {
+    const index = FAN_MODES.indexOf(state.fanMode);
+    state.fanMode = FAN_MODES[(index + 1) % FAN_MODES.length];
     syncControls();
     updateFan();
     saveState();
@@ -548,7 +588,10 @@ function bindUi() {
     toast(ok ? 'KML copied' : 'Could not copy KML');
   });
   els.share.addEventListener('click', async () => {
-    const ok = await copyText(window.location.href);
+    const share = new URL(window.location.href);
+    share.searchParams.set('mode', state.fanMode);
+    share.searchParams.delete('flip');
+    const ok = await copyText(share.toString());
     toast(ok ? 'Link copied' : 'Could not copy link');
   });
   els.globe.addEventListener('click', () => {
@@ -590,7 +633,7 @@ function fitFanInView() {
   map.jumpTo({ center: [state.lon, state.lat], zoom: Math.min(map.getZoom() || 6, 6) });
   const bearing140 = current140Bearing();
   const tips = [];
-  for (let k = 0; k <= 180; k += 10) {
+  for (const k of currentRayLabels()) {
     const tip = destination(state.lat, state.lon, k + (bearing140 - 140), milesToKm(state.length));
     tips.push([tip.lon, tip.lat]);
   }

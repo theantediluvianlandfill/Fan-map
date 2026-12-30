@@ -1,7 +1,6 @@
 import {
   POINT_A,
   POINT_B,
-  RAY_LABELS,
   densifyGreatCircle,
   densifyRay,
   rayBearing,
@@ -80,9 +79,10 @@ function linePlacemarks(name, styleUrl, coords) {
     .join('\n');
 }
 
-export function buildKml({ center, lengthMiles, bearing140 }) {
+export function buildKml({ center, lengthMiles, bearing140, labels, mode }) {
   const styles = [];
   const placemarks = [];
+  const modeName = mode === '360' ? '360°' : mode === 'down' ? 'Down' : 'Up';
 
   styles.push(`
     <Style id="ref">
@@ -93,7 +93,7 @@ export function buildKml({ center, lengthMiles, bearing140 }) {
       <LabelStyle><scale>1.1</scale></LabelStyle>
     </Style>`);
 
-  for (const k of RAY_LABELS) {
+  for (const k of labels) {
     const color = rayColor(k);
     const width = 1;
     styles.push(`
@@ -131,7 +131,8 @@ export function buildKml({ center, lengthMiles, bearing140 }) {
   return `<?xml version="1.0" encoding="UTF-8"?>
 <kml xmlns="http://www.opengis.net/kml/2.2">
   <Document>
-    <name>${xmlEscape('Fan Map')}</name>
+    <name>${xmlEscape(`Fan Map (${modeName})`)}</name>
+    <description>${xmlEscape(`Fan mode: ${modeName}`)}</description>
     ${styles.join('\n')}
     ${placemarks.join('\n')}
   </Document>
