@@ -13,14 +13,9 @@ import {
   unwrapLine,
   splitPolarCrossings,
   greatCircleMidpoint,
-  UNRELIABLE_ERROR_DEG,
-  buildUnreliableZoneGeoJSON,
-  inUnreliableZone,
-  lockErrorDeg,
   locked140Bearing,
   milesToKm,
   rayBearing,
-  unreliableZoneLabel,
 } from '../src/geo.js';
 
 function assert(cond, msg) {
@@ -99,24 +94,6 @@ assert(maxStep < 90, `split polar ray longitudes stay continuous (max step ${max
 const parallel = locked140Bearing(mid, 'parallel', false);
 console.log('Parallel-mode 130 bearing at midpoint:', parallel.toFixed(6));
 assert(Math.abs(parallel - mb) < 0.05, 'parallel mode at midpoint matches A-B direction');
-
-assert(UNRELIABLE_ERROR_DEG === 1, 'unreliable threshold is 1 degree');
-assert(lockErrorDeg(mid) < 1e-6, 'lock error on the A-B line is 0');
-const lineBrg = abBearingTowardB(mid);
-const errAt = (mi) => lockErrorDeg(destination(mid.lat, mid.lon, lineBrg + 90, milesToKm(mi)));
-assert(errAt(100) <= 0.85, `100 mi off the line stays near 0.8° (${errAt(100).toFixed(3)})`);
-assert(Math.abs(errAt(250) - 2) < 0.35, `250 mi off the line is about 2° (${errAt(250).toFixed(3)})`);
-assert(Math.abs(errAt(500) - 4) < 0.6, `500 mi off the line is about 4° (${errAt(500).toFixed(3)})`);
-assert(Math.abs(errAt(1000) - 10) < 1.2, `1000 mi off the line is about 10° (${errAt(1000).toFixed(3)})`);
-assert(!inUnreliableZone(mid), 'midpoint is outside the unreliable zone');
-assert(inUnreliableZone(destination(mid.lat, mid.lon, lineBrg + 90, milesToKm(250))), '250 mi off the line is unreliable');
-assert(unreliableZoneLabel().includes('1°'), 'zone label names the 1° threshold');
-const zone = buildUnreliableZoneGeoJSON();
-assert(zone.fill.features.length > 0, 'unreliable fill has polygons');
-assert(zone.boundary.features.length > 0, 'unreliable contour has lines');
-const sample = zone.labelPoints[Math.floor(zone.labelPoints.length / 2)];
-const sampleErr = lockErrorDeg({ lat: sample[1], lon: sample[0] });
-assert(Math.abs(sampleErr - 1) < 0.15, `contour sample is near 1° (${sampleErr.toFixed(3)})`);
 
 if (process.exitCode) {
   console.error('\nGeometry verification failed');

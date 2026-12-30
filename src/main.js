@@ -8,19 +8,16 @@ import {
   POINT_A,
   POINT_B,
   RAY_LABELS_FULL,
+  abBearingTowardB,
   buildFanGeoJSON,
   buildReferenceGeoJSON,
   buildTraceGeoJSON,
-  buildUnreliableZoneGeoJSON,
   destination,
   greatCircleMidpoint,
   distanceToABMiles,
-  inUnreliableZone,
-  lockErrorDeg,
   locked140Bearing,
   milesToKm,
   rayLabelsForMode,
-  unreliableZoneLabel,
   wrapBearing,
 } from './geo.js';
 import { buildKml } from './kml.js';
@@ -267,7 +264,6 @@ const els = {
   readoutCenter: document.getElementById('readout-center'),
   readoutBearing: document.getElementById('readout-bearing'),
   readoutDist: document.getElementById('readout-dist'),
-  readoutWarning: document.getElementById('readout-warning'),
   attrib: document.getElementById('attrib'),
   toast: document.getElementById('toast'),
 };
@@ -356,8 +352,6 @@ if (import.meta.env.DEV) window.__fanMap = map;
 
 const labelMarkers = new Map();
 const endMarkers = [];
-const zoneLabelMarkers = [];
-let zoneLabelPoints = [];
 
 let traceOn = false;
 let traces = loadTraces();
@@ -699,77 +693,8 @@ function setLayer(layer) {
   els.attrib.textContent = ocean ? OCEAN_ATTR : IMAGERY_ATTR;
 }
 
-function placeZoneLabels() {
-  const marker = zoneLabelMarkers[0];
-  if (!marker || !zoneLabelPoints.length) return;
-  const canvas = map.getCanvas();
-  const mid = map.project(map.getCenter());
-  const fan = map.project([state.lon, state.lat]);
-  let best = null;
-  let bestScore = Infinity;
-  for (const coord of zoneLabelPoints) {
-    const point = map.project(coord);
-    const onScreen = point.x > 112 && point.x < canvas.clientWidth - 112 && point.y > 36 && point.y < canvas.clientHeight - 16;
-    const dist = (point.x - mid.x) ** 2 + (point.y - mid.y) ** 2;
-    const fanDist = Math.hypot(point.x - fan.x, point.y - fan.y);
-    const clearOfFan = fanDist > 110;
-    const score = (onScreen ? dist : dist + 1e12) + (clearOfFan ? 0 : 1e9);
-    if (score < bestScore) {
-      bestScore = score;
-      best = coord;
-    }
-  }
-  if (!best) {
-    marker.getElement().style.display = 'none';
-    return;
-  }
-  marker.setLngLat(best);
-  const point = map.project(best);
-  const visible = point.x > 8 && point.x < canvas.clientWidth - 8 && point.y > 8 && point.y < canvas.clientHeight - 8;
-  marker.getElement().style.display = visible ? '' : 'none';
-}
-
-function ensureZoneLayers() {
-  if (map.getSource('zone-fill')) return;
-  const zone = buildUnreliableZoneGeoJSON();
-  zoneLabelPoints = zone.labelPoints || [];
-  map.addSource('zone-fill', { type: 'geojson', data: zone.fill });
-  map.addSource('zone-boundary', { type: 'geojson', data: zone.boundary });
-  map.addLayer({
-    id: 'zone-fill',
-    type: 'fill',
-    source: 'zone-fill',
-    paint: {
-      'fill-color': '#ff2020',
-      'fill-opacity': 0.2,
-      'fill-antialias': false,
-    },
-  });
-  map.addLayer({
-    id: 'zone-boundary',
-    type: 'line',
-    source: 'zone-boundary',
-    paint: {
-      'line-color': '#ff2020',
-      'line-width': 2,
-      'line-dasharray': [2, 1.5],
-      'line-opacity': 0.95,
-    },
-    layout: { 'line-cap': 'butt', 'line-join': 'round' },
-  });
-  const el = document.createElement('div');
-  el.className = 'zone-label';
-  el.textContent = unreliableZoneLabel();
-  const marker = new maplibregl.Marker({ element: el, anchor: 'bottom', offset: [0, -8] })
-    .setLngLat([state.lon, state.lat])
-    .addTo(map);
-  zoneLabelMarkers.push(marker);
-  placeZoneLabels();
-}
-
 function ensureFanLayers() {
   if (map.getSource('rays')) return;
-  ensureZoneLayers();
   const fan = buildFanGeoJSON(currentCenter(), state.length, current140Bearing(), currentRayLabels());
   const ref = buildReferenceGeoJSON();
   map.addSource('rays', { type: 'geojson', data: fan.rays });
@@ -884,10 +809,6 @@ function updateReadout() {
   els.readoutCenter.textContent = `${state.lat.toFixed(5)}, ${state.lon.toFixed(5)}`;
   els.readoutBearing.textContent = `130 ray ${bearing.toFixed(2)}°`;
   els.readoutDist.textContent = `${dist.toFixed(2)} mi from line`;
-  const error = lockErrorDeg(currentCenter());
-  const unreliable = inUnreliableZone(currentCenter());
-  els.readoutWarning.hidden = !unreliable;
-  if (unreliable) els.readoutWarning.textContent = `⚠ Unreliable zone: lock error ${error.toFixed(2)}°`;
 }
 
 let openSlider = null;
@@ -1179,14 +1100,8 @@ map.on('load', () => {
   bindUi();
 });
 
-map.on('move', () => {
-  placeHandle();
-  placeZoneLabels();
-});
-map.on('resize', () => {
-  placeHandle();
-  placeZoneLabels();
-});
+map.on('move', placeHandle);
+map.on('resize', placeHandle);
 
 window.addEventListener('error', (e) => {
   console.error(e.error || e.message);

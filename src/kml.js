@@ -1,13 +1,10 @@
 import {
   POINT_A,
   POINT_B,
-  UNRELIABLE_ERROR_DEG,
-  buildUnreliableZoneGeoJSON,
   densifyGreatCircle,
   densifyRay,
   rayBearing,
   rayColor,
-  unreliableZoneLabel,
   wrapLon,
 } from './geo.js';
 
@@ -72,50 +69,6 @@ function splitAtAntimeridian(coords) {
   return parts;
 }
 
-function polygonPlacemark(name, styleUrl, ring) {
-  const closed = ring.length && (ring[0][0] !== ring[ring.length - 1][0] || ring[0][1] !== ring[ring.length - 1][1])
-    ? [...ring, ring[0]]
-    : ring;
-  return `
-    <Placemark>
-      <name>${xmlEscape(name)}</name>
-      <styleUrl>#${styleUrl}</styleUrl>
-      <Polygon>
-        <tessellate>1</tessellate>
-        <outerBoundaryIs>
-          <LinearRing>
-            <coordinates>${lineCoords(closed)}</coordinates>
-          </LinearRing>
-        </outerBoundaryIs>
-      </Polygon>
-    </Placemark>`;
-}
-
-function unreliableZoneFolder() {
-  const zone = buildUnreliableZoneGeoJSON();
-  const parts = [];
-  zone.fill.features.forEach((feature, index) => {
-    parts.push(polygonPlacemark(`Unreliable fill ${index + 1}`, 'zoneFill', feature.geometry.coordinates[0]));
-  });
-  zone.boundary.features.forEach((feature, index) => {
-    parts.push(linePlacemarks(`${UNRELIABLE_ERROR_DEG}° boundary ${index + 1}`, 'zoneLine', feature.geometry.coordinates));
-  });
-  const labelPoint = zone.labelPoints && zone.labelPoints[0];
-  if (labelPoint) {
-    parts.push(`
-    <Placemark>
-      <name>${xmlEscape(unreliableZoneLabel())}</name>
-      <styleUrl>#hiddenIcon</styleUrl>
-      <Point><coordinates>${labelPoint[0].toFixed(7)},${labelPoint[1].toFixed(7)},0</coordinates></Point>
-    </Placemark>`);
-  }
-  return `
-    <Folder>
-      <name>Unreliable zone</name>
-      ${parts.join('\n')}
-    </Folder>`;
-}
-
 function linePlacemarks(name, styleUrl, coords) {
   return splitAtAntimeridian(coords)
     .map(
@@ -144,13 +97,6 @@ export function buildKml({ center, lengthMiles, bearing140: bearing130, labels, 
     <Style id="hiddenIcon">
       <IconStyle><scale>0</scale></IconStyle>
       <LabelStyle><scale>1.1</scale></LabelStyle>
-    </Style>
-    <Style id="zoneFill">
-      <LineStyle><color>00000000</color><width>0</width></LineStyle>
-      <PolyStyle><color>330000ff</color><fill>1</fill><outline>0</outline></PolyStyle>
-    </Style>
-    <Style id="zoneLine">
-      <LineStyle><color>ff0000ff</color><width>2</width></LineStyle>
     </Style>`);
 
   for (const k of labels) {
@@ -204,7 +150,6 @@ export function buildKml({ center, lengthMiles, bearing140: bearing130, labels, 
     <name>${xmlEscape(`Fan Map (${modeName})`)}</name>
     <description>${xmlEscape(`Fan mode: ${modeName}`)}</description>
     ${styles.join('\n')}
-    ${unreliableZoneFolder()}
     ${placemarks.join('\n')}
   </Document>
 </kml>
