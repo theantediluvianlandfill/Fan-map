@@ -31,7 +31,7 @@ const defaultState = () => ({
   lon: DEFAULT_CENTER.lon,
   length: 250,
   flipped: false,
-  lockMode: 'fixed',
+  lockMode: 'parallel',
   slideAlong: false,
   freeOffset: 0,
   layer: 'imagery',
@@ -51,7 +51,7 @@ function loadState() {
       lat: Number.isFinite(parsed.lat) ? parsed.lat : base.lat,
       lon: Number.isFinite(parsed.lon) ? parsed.lon : base.lon,
       length: clamp(Number(parsed.length) || 250, 25, 1000),
-      lockMode: parsed.lockMode === 'parallel' ? 'parallel' : 'fixed',
+      lockMode: 'parallel',
       layer: parsed.layer === 'ocean' ? 'ocean' : 'imagery',
       lineWidth: snapLineWidth(parsed.lineWidth),
       globe: Boolean(parsed.globe),
@@ -109,10 +109,30 @@ function fanIsOffGrid() {
 }
 
 const state = loadState();
+state.lockMode = 'parallel';
+try {
+  const raw = localStorage.getItem(STORAGE_KEY);
+  if (raw) {
+    const parsed = JSON.parse(raw);
+    if (parsed && parsed.lockMode && parsed.lockMode !== 'parallel') saveState();
+  }
+} catch {
+  /* ignore unreadable saved state */
+}
+try {
+  const params = new URLSearchParams(window.location.search);
+  if (params.has('lockMode')) {
+    params.delete('lockMode');
+    const next = params.toString();
+    const url = `${window.location.pathname}${next ? `?${next}` : ''}${window.location.hash}`;
+    window.history.replaceState(null, '', url);
+  }
+} catch {
+  /* ignore URL parsing failures */
+}
 
 const els = {
   layer: document.getElementById('btn-layer'),
-  lock: document.getElementById('btn-lock'),
   slide: document.getElementById('btn-slide'),
   snap: document.getElementById('btn-snap'),
   flip: document.getElementById('btn-flip'),
@@ -167,7 +187,7 @@ function applyProjection() {
 }
 
 function current140Bearing() {
-  const bearing = locked140Bearing({ lat: state.lat, lon: state.lon }, state.lockMode, state.flipped);
+  const bearing = locked140Bearing({ lat: state.lat, lon: state.lon }, 'parallel', state.flipped);
   return wrapBearing(bearing + rotationOffset());
 }
 
@@ -360,8 +380,6 @@ function toggleSlider(name) {
 }
 
 function syncControls() {
-  els.lock.textContent = state.lockMode === 'parallel' ? 'Lock: parallel to line' : 'Lock: fixed bearing';
-  els.lock.classList.toggle('on', true);
   els.slide.classList.toggle('on', state.slideAlong);
   els.flip.classList.toggle('on', state.flipped);
   els.length.value = String(state.length);
@@ -487,12 +505,6 @@ function bindHandleDrag() {
 function bindUi() {
   els.layer.addEventListener('click', () => {
     setLayer(state.layer === 'ocean' ? 'imagery' : 'ocean');
-    saveState();
-  });
-  els.lock.addEventListener('click', () => {
-    state.lockMode = state.lockMode === 'fixed' ? 'parallel' : 'fixed';
-    syncControls();
-    updateFan();
     saveState();
   });
   els.slide.addEventListener('click', () => {
