@@ -66,6 +66,12 @@
         <label class="check"><input id="line-hidden" type="checkbox" /> Hide</label>
       </div>
       <label>Label <input id="line-label" type="text" maxlength="80" /></label>
+      <div class="compact-row">
+        <button type="button" class="btn chip" data-thick="-0.5" aria-label="Thinner">−</button>
+        <input id="line-thickness" type="range" min="0.5" max="12" step="0.5" value="2" aria-label="Line thickness" />
+        <button type="button" class="btn chip" data-thick="0.5" aria-label="Thicker">+</button>
+        <canvas id="line-thickness-preview" width="72" height="28" aria-label="Thickness preview"></canvas>
+      </div>
     </aside>
 
     <footer id="bottom">
@@ -154,6 +160,17 @@
         <div id="panel-labels" class="panel-body" hidden>
           <label class="check"><input id="labels-on" type="checkbox" checked /> Show blueprint labels</label>
         </div>
+        <div id="panel-rays" class="panel-body" hidden>
+          <div class="compact-row">
+            <span class="rotate-offset">Rays <strong id="ray-length-val">0</strong></span>
+            <button type="button" class="btn chip" data-ray="-40">−−</button>
+            <button type="button" class="btn chip" data-ray="-8">−</button>
+            <button type="button" class="btn chip" data-ray="8">+</button>
+            <button type="button" class="btn chip" data-ray="40">++</button>
+            <button type="button" id="btn-ray-full" class="btn chip gold">Full</button>
+          </div>
+          <input id="ray-length" type="range" min="20" max="2000" step="1" value="200" aria-label="Ray length" />
+        </div>
         <div id="panel-opacity" class="panel-body" hidden>
           <label class="slider-row">Opacity <strong id="opacity-val">80</strong>%
             <input id="opacity" type="range" min="10" max="100" step="1" value="80" />
@@ -173,6 +190,7 @@
         <button type="button" id="btn-scale" class="btn chip" aria-expanded="false">Scale</button>
         <button type="button" id="btn-grid" class="btn chip" aria-expanded="false">Grid</button>
         <button type="button" id="btn-labels" class="btn chip" aria-expanded="false">Labels</button>
+        <button type="button" id="btn-rays" class="btn chip" aria-expanded="false">Rays</button>
         <button type="button" id="btn-opacity" class="btn chip" aria-expanded="false">Opacity</button>
       </div>
     </footer>

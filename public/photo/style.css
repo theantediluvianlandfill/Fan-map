@@ -327,10 +327,25 @@ body {
   font-size: 14px;
 }
 
-.slider-row input[type="range"] {
+.slider-row input[type="range"],
+#ray-length,
+#line-thickness {
   width: 100%;
   height: 44px;
   accent-color: var(--gold);
+}
+
+#line-thickness {
+  flex: 1 1 80px;
+  min-width: 72px;
+}
+
+#line-thickness-preview {
+  width: 72px;
+  height: 28px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #0b0907;
 }
 
 .heading-grid {
