@@ -3,6 +3,7 @@ import {
   POINT_B,
   densifyGreatCircle,
   densifyRay,
+  droppedLineBearing,
   droppedLineCoords,
   rayBearing,
   rayColor,
@@ -132,9 +133,8 @@ export function buildKml({ center, lengthMiles, bearing140: bearing130, labels, 
     const name = line.label || `${line.heading}°`;
     const coords = droppedLineCoords(
       { lat: line.lat, lon: line.lon },
-      line.heading,
+      droppedLineBearing(line, bearing130),
       line.lengthMiles,
-      bearing130,
     );
     placemarks.push(linePlacemarks(xmlEscape(name), styleId, coords));
   }

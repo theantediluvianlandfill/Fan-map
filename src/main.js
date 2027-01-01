@@ -14,6 +14,7 @@ import {
   buildReferenceGeoJSON,
   destination,
   distanceMiles,
+  droppedLineBearing,
   droppedLineEnds,
   distanceToABMiles,
   locked140Bearing,
@@ -365,6 +366,7 @@ const labelMarkers = new Map();
 const endMarkers = [];
 
 let droppedLines = loadDroppedLines();
+if (droppedLines.length) saveDroppedLines();
 let selectedDropId = null;
 let lastDropWidth = 3;
 const dropMarkers = [];
@@ -401,11 +403,16 @@ function loadDroppedLines() {
         const lat = Number(item?.lat);
         const lon = Number(item?.lon);
         if (![lat, lon].every(Number.isFinite)) return null;
+        const heading = wrapHeading(item.heading);
+        const storedBearing = Number(item.bearing);
         return {
           id: String(item.id || `drop-${index + 1}`),
           lat,
           lon,
-          heading: wrapHeading(item.heading),
+          heading,
+          bearing: Number.isFinite(storedBearing)
+            ? wrapHeading(storedBearing)
+            : rayBearing(heading, current140Bearing()),
           lengthMiles: clampDropLength(item.lengthMiles),
           color: typeof item.color === 'string' ? item.color : DROP_COLORS[0],
           width: clampDropWidth(item.width),
@@ -463,8 +470,14 @@ function clearDropMarkers() {
   }
 }
 
+function lineAbsoluteBearing(line) {
+  const bearing = droppedLineBearing(line, current140Bearing());
+  line.bearing = bearing;
+  return bearing;
+}
+
 function lineScreenDirection(line) {
-  const ends = droppedLineEnds({ lat: line.lat, lon: line.lon }, line.heading, line.lengthMiles, current140Bearing());
+  const ends = droppedLineEnds({ lat: line.lat, lon: line.lon }, lineAbsoluteBearing(line), line.lengthMiles);
   const a = map.project([ends.a.lon, ends.a.lat]);
   const b = map.project([ends.b.lon, ends.b.lat]);
   const dx = a.x - b.x;
@@ -520,7 +533,7 @@ function renderDroppedLines() {
   clearDropMarkers();
   for (const line of droppedLines) {
     if (line.hidden) continue;
-    const ends = droppedLineEnds({ lat: line.lat, lon: line.lon }, line.heading, line.lengthMiles, current140Bearing());
+    const ends = droppedLineEnds({ lat: line.lat, lon: line.lon }, lineAbsoluteBearing(line), line.lengthMiles);
     const label = document.createElement('div');
     label.className = 'drop-label';
     label.textContent = dropLineLabel(line);
@@ -625,6 +638,7 @@ function dropLineAtViewCenter(heading) {
     lat: center.lat,
     lon: center.lng,
     heading: wrapHeading(heading),
+    bearing: rayBearing(wrapHeading(heading), current140Bearing()),
     lengthMiles: defaultDropLengthMiles(),
     color: DROP_COLORS[droppedLines.length % DROP_COLORS.length],
     width: lastDropWidth,
@@ -1096,6 +1110,7 @@ function currentSetup() {
       lat: line.lat,
       lon: line.lon,
       heading: line.heading,
+      bearing: lineAbsoluteBearing(line),
       lengthMiles: line.lengthMiles,
       width: line.width,
       color: line.color,
@@ -1153,11 +1168,14 @@ function parseSetupFile(text) {
     if (Math.abs(lat) > 90 || Math.abs(lon) > 180) {
       throw new Error('That setup file has a dropped line outside the map.');
     }
+    const heading = wrapHeading(finiteNumber(item.heading, 'dropped line heading'));
+    const storedBearing = Number(item.bearing);
     return {
       id: String(item.id || `drop-${index + 1}`),
       lat,
       lon,
-      heading: wrapHeading(finiteNumber(item.heading, 'dropped line heading')),
+      heading,
+      bearing: Number.isFinite(storedBearing) ? wrapHeading(storedBearing) : null,
       lengthMiles: clampDropLength(finiteNumber(item.lengthMiles, 'dropped line length')),
       width: clampDropWidth(finiteNumber(item.width, 'dropped line thickness')),
       color: typeof item.color === 'string' && item.color ? item.color : DROP_COLORS[0],
@@ -1179,6 +1197,9 @@ function parseSetupFile(text) {
     layer: parsed.layer === 'ocean' ? 'ocean' : 'imagery',
     globe: Boolean(parsed.globe),
     lines,
+    fanBearing: wrapBearing(
+      locked140Bearing({ lat: fanLat, lon: fanLon }, 'parallel', mode !== 'down') + snapOffset(parsed.rotation),
+    ),
   };
 }
 
@@ -1190,7 +1211,10 @@ function applySetup(setup) {
   state.length = setup.length;
   state.lineWidth = setup.width;
   state.globe = setup.globe;
-  droppedLines = setup.lines;
+  droppedLines = setup.lines.map((line) => ({
+    ...line,
+    bearing: Number.isFinite(line.bearing) ? line.bearing : rayBearing(line.heading, setup.fanBearing),
+  }));
   selectedDropId = null;
   setLayer(setup.layer);
   applyProjection();

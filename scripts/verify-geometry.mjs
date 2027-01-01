@@ -13,9 +13,12 @@ import {
   unwrapLine,
   splitPolarCrossings,
   greatCircleMidpoint,
+  droppedLineCoords,
+  droppedLineEnds,
   locked140Bearing,
   milesToKm,
   rayBearing,
+  wrapBearing,
 } from '../src/geo.js';
 
 function assert(cond, msg) {
@@ -94,6 +97,14 @@ assert(maxStep < 90, `split polar ray longitudes stay continuous (max step ${max
 const parallel = locked140Bearing(mid, 'parallel', false);
 console.log('Parallel-mode 130 bearing at midpoint:', parallel.toFixed(6));
 assert(Math.abs(parallel - mb) < 0.05, 'parallel mode at midpoint matches A-B direction');
+
+const frozenBearing = rayBearing(40, parallel);
+const frozenEnds = droppedLineEnds(mid, frozenBearing, 80);
+const laterFanBearing = rayBearing(40, wrapBearing(parallel + 25));
+assert(Math.abs(frozenEnds.bearing - frozenBearing) < 1e-9, 'dropped line keeps the bearing stored at drop time');
+assert(Math.abs(laterFanBearing - frozenBearing) > 1, 'a later fan rotation would have changed a fan-relative heading');
+const frozenCoords = droppedLineCoords(mid, frozenBearing, 80);
+assert(frozenCoords.length > 2, 'frozen dropped line still densifies along its stored bearing');
 
 if (process.exitCode) {
   console.error('\nGeometry verification failed');
