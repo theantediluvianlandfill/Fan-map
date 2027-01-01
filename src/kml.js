@@ -3,6 +3,7 @@ import {
   POINT_B,
   densifyGreatCircle,
   densifyRay,
+  droppedLineCoords,
   rayBearing,
   rayColor,
   wrapLon,
@@ -85,7 +86,7 @@ function linePlacemarks(name, styleUrl, coords) {
     .join('\n');
 }
 
-export function buildKml({ center, lengthMiles, bearing140: bearing130, labels, mode, traces = [] }) {
+export function buildKml({ center, lengthMiles, bearing140: bearing130, labels, mode, droppedLines = [] }) {
   const styles = [];
   const placemarks = [];
   const modeName = mode === '360' ? '360°' : mode === 'down' ? 'Down' : 'Up';
@@ -120,14 +121,22 @@ export function buildKml({ center, lengthMiles, bearing140: bearing130, labels, 
     </Placemark>`);
   }
 
-  styles.push(`
-    <Style id="trace">
-      <LineStyle><color>${kmlColor('#FF4FD8')}</color><width>3</width></LineStyle>
+  for (const line of droppedLines) {
+    if (!line || line.hidden) continue;
+    const styleId = `drop-${String(line.id).replace(/[^a-zA-Z0-9_-]/g, '')}`;
+    const width = Number(line.width) || 3;
+    styles.push(`
+    <Style id="${styleId}">
+      <LineStyle><color>${kmlColor(line.color || '#FF4FD8')}</color><width>${width}</width></LineStyle>
     </Style>`);
-  for (const trace of traces) {
-    const name = trace.label || 'Trace';
-    const coords = densifyGreatCircle(trace.start, trace.end);
-    placemarks.push(linePlacemarks(xmlEscape(name), 'trace', coords));
+    const name = line.label || `${line.heading}°`;
+    const coords = droppedLineCoords(
+      { lat: line.lat, lon: line.lon },
+      line.heading,
+      line.lengthMiles,
+      bearing130,
+    );
+    placemarks.push(linePlacemarks(xmlEscape(name), styleId, coords));
   }
 
   const ref = densifyGreatCircle(POINT_A, POINT_B);

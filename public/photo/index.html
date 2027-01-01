@@ -51,7 +51,7 @@
     <aside id="line-editor" hidden>
       <button type="button" id="btn-line-x" class="panel-close" aria-label="Close dropped line panel">✕</button>
       <div class="readout-title">Dropped line</div>
-      <p id="line-hint" class="panel-label">Pinch to set length. Drag to move. Lock when done.</p>
+      <p id="line-hint" class="panel-label">Pinch to set length. Drag anywhere to move. Lock when done.</p>
       <div class="row-actions">
         <button type="button" id="btn-line-lock" class="btn gold">Lock</button>
         <button type="button" id="btn-line-delete" class="btn danger">Delete</button>
@@ -71,6 +71,16 @@
         <input id="line-thickness" type="range" min="0.5" max="12" step="0.5" value="2" aria-label="Line thickness" />
         <button type="button" class="btn chip" data-thick="0.5" aria-label="Thicker">+</button>
         <canvas id="line-thickness-preview" width="72" height="28" aria-label="Thickness preview"></canvas>
+      </div>
+      <div class="nudge-row" id="line-nudge">
+        <button type="button" class="btn chip" data-line-nudge="-1,0">L1</button>
+        <button type="button" class="btn chip" data-line-nudge="1,0">R1</button>
+        <button type="button" class="btn chip" data-line-nudge="0,-1">U1</button>
+        <button type="button" class="btn chip" data-line-nudge="0,1">D1</button>
+        <button type="button" class="btn chip" data-line-nudge="-10,0">L10</button>
+        <button type="button" class="btn chip" data-line-nudge="10,0">R10</button>
+        <button type="button" class="btn chip" data-line-nudge="0,-10">U10</button>
+        <button type="button" class="btn chip" data-line-nudge="0,10">D10</button>
       </div>
     </aside>
 
@@ -122,7 +132,7 @@
           </div>
         </div>
         <div id="panel-drop" class="panel-body" hidden>
-          <div class="panel-label">Pick a heading. The line drops in the center. Pinch to set length, drag to move, then Lock.</div>
+          <div class="panel-label">Pick a heading. The line drops in the center. Pinch to set length, drag anywhere to move, then Lock.</div>
           <div id="heading-grid" class="heading-grid"></div>
           <div class="compact-row">
             <input id="custom-heading" type="number" step="0.1" placeholder="47.5" aria-label="Exact heading" />

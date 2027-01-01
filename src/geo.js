@@ -322,6 +322,46 @@ export function buildTraceGeoJSON(traces) {
   };
 }
 
+/** Dropped line along the same bearing as the fan ray of `heading`, both ways from center. */
+export function droppedLineCoords(center, heading, lengthMiles, bearing130) {
+  const half = Math.max(0.05, Number(lengthMiles) || 0) / 2;
+  const bearing = rayBearing(heading, bearing130);
+  const back = densifyRay(center, wrapBearing(bearing + 180), half);
+  const forward = densifyRay(center, bearing, half);
+  const coords = back.slice().reverse();
+  for (let i = 1; i < forward.length; i++) coords.push(forward[i]);
+  return unwrapLine(coords);
+}
+
+export function droppedLineEnds(center, heading, lengthMiles, bearing130) {
+  const halfKm = milesToKm(Math.max(0.05, Number(lengthMiles) || 0) / 2);
+  const bearing = rayBearing(heading, bearing130);
+  return {
+    a: destination(center.lat, center.lon, bearing, halfKm),
+    b: destination(center.lat, center.lon, wrapBearing(bearing + 180), halfKm),
+    bearing,
+  };
+}
+
+export function buildDroppedLineGeoJSON(lines, bearing130) {
+  return {
+    type: 'FeatureCollection',
+    features: (lines || [])
+      .filter((line) => line && !line.hidden)
+      .map((line) => ({
+        type: 'Feature',
+        properties: {
+          id: line.id,
+          color: line.color || '#ff4fd8',
+          width: Number(line.width) || 3,
+        },
+        geometry: lineGeometry(
+          droppedLineCoords({ lat: line.lat, lon: line.lon }, line.heading, line.lengthMiles, bearing130),
+        ),
+      })),
+  };
+}
+
 export function buildReferenceGeoJSON() {
   return {
     line: {
