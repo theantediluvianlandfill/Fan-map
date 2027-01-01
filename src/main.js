@@ -1056,6 +1056,8 @@ function downloadBlob(blob, name) {
 }
 
 function showSetupError(message) {
+  clearTimeout(toastTimer);
+  els.toast.classList.remove('show');
   els.setupError.hidden = false;
   els.setupError.textContent = message;
 }
