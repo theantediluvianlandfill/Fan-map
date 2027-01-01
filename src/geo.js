@@ -322,24 +322,31 @@ export function buildTraceGeoJSON(traces) {
   };
 }
 
-/** Dropped line along the same bearing as the fan ray of `heading`, both ways from center. */
-export function droppedLineCoords(center, heading, lengthMiles, bearing130) {
+/** Absolute compass bearing stored on a dropped line, or the fan-relative heading for older saves. */
+export function droppedLineBearing(line, bearing130) {
+  const stored = Number(line?.bearing);
+  if (Number.isFinite(stored)) return wrapBearing(stored);
+  return rayBearing(line?.heading, bearing130);
+}
+
+/** Dropped line along an absolute map bearing, both ways from center. */
+export function droppedLineCoords(center, bearing, lengthMiles) {
   const half = Math.max(0.05, Number(lengthMiles) || 0) / 2;
-  const bearing = rayBearing(heading, bearing130);
-  const back = densifyRay(center, wrapBearing(bearing + 180), half);
-  const forward = densifyRay(center, bearing, half);
+  const heading = wrapBearing(bearing);
+  const back = densifyRay(center, wrapBearing(heading + 180), half);
+  const forward = densifyRay(center, heading, half);
   const coords = back.slice().reverse();
   for (let i = 1; i < forward.length; i++) coords.push(forward[i]);
   return unwrapLine(coords);
 }
 
-export function droppedLineEnds(center, heading, lengthMiles, bearing130) {
+export function droppedLineEnds(center, bearing, lengthMiles) {
   const halfKm = milesToKm(Math.max(0.05, Number(lengthMiles) || 0) / 2);
-  const bearing = rayBearing(heading, bearing130);
+  const heading = wrapBearing(bearing);
   return {
-    a: destination(center.lat, center.lon, bearing, halfKm),
-    b: destination(center.lat, center.lon, wrapBearing(bearing + 180), halfKm),
-    bearing,
+    a: destination(center.lat, center.lon, heading, halfKm),
+    b: destination(center.lat, center.lon, wrapBearing(heading + 180), halfKm),
+    bearing: heading,
   };
 }
 
@@ -356,7 +363,11 @@ export function buildDroppedLineGeoJSON(lines, bearing130) {
           width: Number(line.width) || 3,
         },
         geometry: lineGeometry(
-          droppedLineCoords({ lat: line.lat, lon: line.lon }, line.heading, line.lengthMiles, bearing130),
+          droppedLineCoords(
+            { lat: line.lat, lon: line.lon },
+            droppedLineBearing(line, bearing130),
+            line.lengthMiles,
+          ),
         ),
       })),
   };
