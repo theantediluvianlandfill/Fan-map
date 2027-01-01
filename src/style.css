@@ -446,10 +446,23 @@ body {
   pointer-events: none;
 }
 
+#setup-error {
+  background: #5a1820;
+  color: #fff;
+  padding: 10px 12px;
+  border-radius: 10px;
+  font-size: 14px;
+  line-height: 1.35;
+}
+
+#setup-error[hidden] {
+  display: none !important;
+}
+
 #toast {
   position: absolute;
   left: 50%;
-  top: calc(118px + var(--safe-top));
+  top: calc(168px + var(--safe-top));
   transform: translateX(-50%) translateY(-12px);
   z-index: 8;
   background: #10202c;
@@ -505,7 +518,7 @@ body {
   }
 
   #toast {
-    top: calc(108px + var(--safe-top));
+    top: calc(230px + var(--safe-top));
     bottom: auto;
   }
 }
