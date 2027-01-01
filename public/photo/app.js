@@ -13,9 +13,6 @@
     panel: document.getElementById('panel'),
     fanMode: document.getElementById('btn-fan-mode'),
     lock: document.getElementById('btn-lock'),
-    readout: document.getElementById('readout'),
-    measureList: document.getElementById('measure-list'),
-    scaleStatus: document.getElementById('scale-status'),
     lineEditor: document.getElementById('line-editor'),
     toast: document.getElementById('toast'),
     headingGrid: document.getElementById('heading-grid'),
@@ -38,18 +35,22 @@
   let future = [];
   let gesture = null;
   let pointers = new Map();
-  let pendingHeading = null;
   let scaleMode = false;
   let scaleDraft = null;
   let selectedId = null;
   let editingLabel = null;
   let toastTimer = 0;
   let spacePan = false;
+  let wheelHistoryArmed = false;
+  let wheelHistoryTimer = 0;
+  let moveFanMode = false;
 
   function emptyState() {
     return {
       photo: null,
       fan: { x: 0, y: 0, rot: 0, mode: 'up', opacity: 0.8, lineWidth: 2, radius: 200 },
+      overlay: 'fan',
+      lastFanMode: 'up',
       photoRot: 0,
       view: { zoom: 1, panX: 0, panY: 0 },
       lines: [],
@@ -69,6 +70,8 @@
     return clone({
       photoRot: state.photoRot,
       fan: state.fan,
+      overlay: state.overlay,
+      lastFanMode: state.lastFanMode,
       view: { zoom: view.zoom, panX: view.panX, panY: view.panY },
       lines: state.lines,
       fanLabels: state.fanLabels,
@@ -82,6 +85,8 @@
   function restoreSnap(snap) {
     state.photoRot = snap.photoRot;
     state.fan = clone(snap.fan);
+    state.overlay = snap.overlay === 'compass' ? 'compass' : 'fan';
+    state.lastFanMode = FAN_MODES.includes(snap.lastFanMode) ? snap.lastFanMode : state.fan.mode;
     view.zoom = snap.view.zoom;
     view.panX = snap.view.panX;
     view.panY = snap.view.panY;
@@ -139,9 +144,13 @@
     return { x: -Math.cos(h), y: -Math.sin(h) };
   }
 
+  function activeMode() {
+    return state.overlay === 'compass' ? 'compass' : state.fan.mode;
+  }
+
   function rayLabels(mode) {
     const labels = [];
-    if (mode === '360') {
+    if (mode === '360' || mode === 'compass') {
       for (let k = 0; k < 360; k += 10) labels.push(k);
     } else if (mode === 'down') {
       for (let k = 180; k <= 360; k += 10) labels.push(k === 360 ? 0 : k);
@@ -267,6 +276,27 @@
     return Math.max(min, Math.min(max, z));
   }
 
+  function layoutChrome() {
+    const top = document.getElementById('topbar').offsetHeight;
+    const bottom = document.getElementById('bottom').offsetHeight;
+    document.documentElement.style.setProperty('--topbar-h', `${top}px`);
+    document.documentElement.style.setProperty('--bottom-h', `${bottom}px`);
+    const editor = els.lineEditor;
+    if (!editor.hidden) {
+      const gap = 8;
+      const available = Math.max(120, window.innerHeight - top - bottom - gap * 2);
+      const maxH = window.innerWidth <= 720 ? Math.min(220, available) : available;
+      editor.style.maxHeight = `${maxH}px`;
+      if (window.innerWidth <= 720) {
+        editor.style.top = 'auto';
+        editor.style.bottom = `${bottom + gap}px`;
+      } else {
+        editor.style.top = `${top + gap}px`;
+        editor.style.bottom = 'auto';
+      }
+    }
+  }
+
   function resize() {
     view.dpr = Math.max(1, window.devicePixelRatio || 1);
     view.cssW = window.innerWidth;
@@ -276,7 +306,24 @@
     canvas.style.width = `${view.cssW}px`;
     canvas.style.height = `${view.cssH}px`;
     ctx.setTransform(view.dpr, 0, 0, view.dpr, 0, 0);
+    layoutChrome();
     draw();
+  }
+
+  function viewCenterPhoto() {
+    const top = document.getElementById('topbar').offsetHeight;
+    const bottom = document.getElementById('bottom').offsetHeight;
+    return screenToPhoto(view.cssW / 2, top + (view.cssH - top - bottom) / 2);
+  }
+
+  function selectedUnlockedLine() {
+    const line = selectedLine();
+    return line && !line.locked ? line : null;
+  }
+
+  function scaleLineLengths(line, factor) {
+    line.lenA = Math.max(4, line.lenA * factor);
+    line.lenB = Math.max(4, line.lenB * factor);
   }
 
   function applyPhotoTransform(target) {
@@ -314,7 +361,7 @@
   }
 
   function drawFan(target) {
-    const labels = rayLabels(state.fan.mode);
+    const labels = rayLabels(activeMode());
     target.save();
     target.globalAlpha = state.fan.opacity;
     target.lineCap = 'round';
@@ -396,7 +443,7 @@
 
   function drawLeadersAndLabels() {
     if (!state.photo) return;
-    const labels = rayLabels(state.fan.mode);
+    const labels = rayLabels(activeMode());
     for (const label of labels) {
       const dir = headingDir(label, state.fan.rot);
       const tip = photoToScreen(
@@ -444,14 +491,80 @@
     ctx.drawImage(photoImage, 0, 0, state.photo.w, state.photo.h);
     drawGrid(ctx);
     drawFan(ctx);
+    if (state.overlay === 'compass') drawCompass(ctx);
     drawLines(ctx);
     ctx.restore();
     drawLeadersAndLabels();
+    drawFanHandles();
+  }
+
+  function drawCompass(target) {
+    const radius = state.fan.radius;
+    target.save();
+    target.globalAlpha = state.fan.opacity;
+    target.lineCap = 'butt';
+    for (let deg = 0; deg < 360; deg += 1) {
+      const dir = headingDir(deg, state.fan.rot);
+      const outer = radius * 1.08;
+      const inner = deg % 10 === 0 ? radius * 0.98 : deg % 5 === 0 ? radius * 1.015 : radius * 1.045;
+      target.strokeStyle = deg % 10 === 0 ? (isOddTen(deg) ? '#E61E1E' : '#FFFFFF') : 'rgba(255,255,255,0.85)';
+      target.lineWidth = (deg % 5 === 0 ? 1.6 : 1) / view.zoom;
+      target.beginPath();
+      target.moveTo(state.fan.x + dir.x * inner, state.fan.y + dir.y * inner);
+      target.lineTo(state.fan.x + dir.x * outer, state.fan.y + dir.y * outer);
+      target.stroke();
+    }
+    target.restore();
+  }
+
+  function drawFanHandles() {
+    if (!state.photo) return;
+    const { center, move, rotate } = fanHandlePoints();
+    ctx.save();
+    ctx.strokeStyle = '#d4af37';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(center.x - 10, center.y);
+    ctx.lineTo(center.x + 10, center.y);
+    ctx.moveTo(center.x, center.y - 10);
+    ctx.lineTo(center.x, center.y + 10);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(center.x, center.y);
+    ctx.lineTo(move.x, move.y);
+    ctx.stroke();
+    ctx.fillStyle = '#d4af37';
+    ctx.beginPath();
+    ctx.arc(move.x, move.y, 9, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(rotate.x, rotate.y, 8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#111';
+    ctx.stroke();
+    ctx.restore();
+
+    if (state.overlay === 'compass') {
+      const radiusPx = state.fan.radius * view.zoom;
+      const step = window.innerWidth > 720 && radiusPx > 280 ? 5 : 10;
+      for (let deg = 0; deg < 360; deg += step) {
+        if (step === 10 && deg % 10 !== 0) continue;
+        const dir = headingDir(deg, state.fan.rot);
+        const pos = photoToScreen(
+          state.fan.x + dir.x * state.fan.radius * 1.16,
+          state.fan.y + dir.y * state.fan.radius * 1.16,
+        );
+        if (step === 5 && deg % 10 !== 0) {
+          drawScreenLabel(`${deg}°`, pos.x, pos.y, '#f0d78c');
+        }
+      }
+    }
   }
 
   function hitLabel(sx, sy) {
     if (!state.photo) return null;
-    const labels = rayLabels(state.fan.mode);
+    const labels = rayLabels(activeMode());
     for (const label of labels) {
       const labelPt = fanLabelPhotoPos(label);
       const pos = photoToScreen(labelPt.x, labelPt.y);
@@ -524,6 +637,10 @@
   function syncUi() {
     els.hint.hidden = Boolean(state.photo);
     els.fanMode.textContent = `Fan: ${modeLabel(state.fan.mode)}`;
+    const compassBtn = document.getElementById('btn-compass');
+    compassBtn.textContent = state.overlay === 'compass' ? 'Compass' : 'Fan';
+    compassBtn.setAttribute('aria-pressed', state.overlay === 'compass' ? 'true' : 'false');
+    compassBtn.classList.toggle('on', state.overlay === 'compass');
     els.lock.setAttribute('aria-pressed', state.lock ? 'true' : 'false');
     els.lock.classList.toggle('on', state.lock);
     els.lock.textContent = state.lock ? 'Locked' : 'Lock';
@@ -531,6 +648,9 @@
     document.getElementById('photo-rot-val').textContent = state.photoRot.toFixed(2);
     document.getElementById('fan-rot-input').value = state.fan.rot.toFixed(2);
     document.getElementById('photo-rot-input').value = state.photoRot.toFixed(2);
+    const moveBtn = document.getElementById('btn-move-fan');
+    moveBtn.setAttribute('aria-pressed', moveFanMode ? 'true' : 'false');
+    moveBtn.classList.toggle('on', moveFanMode);
     els.opacity.value = String(Math.round(state.fan.opacity * 100));
     document.getElementById('opacity-val').textContent = String(Math.round(state.fan.opacity * 100));
     els.lineWidth.value = String(state.fan.lineWidth);
@@ -540,39 +660,33 @@
     els.gridFollow.checked = state.grid.followFan;
     els.gridSpacing.value = String(state.grid.spacing);
     els.gridUnit.textContent = state.scale ? UNIT_LABEL[state.scale.unit] : 'px';
-    els.readout.hidden = !state.photo;
-    if (window.innerWidth <= 720 && !els.readout.dataset.opened) els.readout.classList.add('collapsed');
-    updateReadout();
     updateLineEditor();
     syncUndo();
+    layoutChrome();
   }
 
-  function updateReadout() {
-    if (!state.photo) return;
-    if (state.scale) {
-      els.scaleStatus.textContent = `Scale: ${state.scale.real} ${UNIT_LABEL[state.scale.unit]} reference`;
-    } else {
-      els.scaleStatus.textContent = 'Scale not set';
-    }
-    els.measureList.innerHTML = '';
-    for (const line of state.lines) {
-      const item = document.createElement('li');
-      item.textContent = `${defaultLabelText(line)}${line.hidden ? ' (hidden)' : ''}`;
-      els.measureList.appendChild(item);
-    }
+  function lengthReadout(line) {
+    const total = linePixelLength(line);
+    const sides = `${line.lenA.toFixed(1)} / ${line.lenB.toFixed(1)} px`;
+    if (pixelsPerUnit()) return `Length: ${formatLength(total)} (${sides})`;
+    return `Length: ${sides}`;
   }
 
   function updateLineEditor() {
     const line = selectedLine();
-    els.lineEditor.hidden = !line;
+    els.lineEditor.hidden = !line || !els.panel.hidden;
     if (!line) return;
     document.getElementById('line-heading').value = String(line.heading);
-    const ppu = pixelsPerUnit();
-    document.getElementById('line-len-a').value = ppu ? (line.lenA / ppu).toFixed(2) : line.lenA.toFixed(1);
-    document.getElementById('line-len-b').value = ppu ? (line.lenB / ppu).toFixed(2) : line.lenB.toFixed(1);
+    document.getElementById('line-length-readout').textContent = lengthReadout(line);
     document.getElementById('line-color').value = line.color;
     document.getElementById('line-hidden').checked = line.hidden;
     document.getElementById('line-label').value = line.labelCustom ? line.labelText : defaultLabelText(line);
+    const lockBtn = document.getElementById('btn-line-lock');
+    lockBtn.textContent = line.locked ? 'Unlock' : 'Lock';
+    document.getElementById('line-hint').textContent = line.locked
+      ? 'Locked. Unlock to change length or position.'
+      : 'Pinch to set length. Drag to move. Lock when done.';
+    layoutChrome();
   }
 
   function openPanel(name) {
@@ -585,8 +699,7 @@
       labels: 'panel-labels',
       opacity: 'panel-opacity',
     };
-    const currently = els.panel.dataset.open;
-    const next = currently === name ? null : name;
+    const next = name || null;
     els.panel.hidden = !next;
     els.panel.dataset.open = next || '';
     for (const id of Object.values(map)) document.getElementById(id).hidden = true;
@@ -604,6 +717,12 @@
       opacity: 'btn-opacity',
     };
     if (next && btnMap[next]) document.getElementById(btnMap[next]).setAttribute('aria-expanded', 'true');
+    updateLineEditor();
+    layoutChrome();
+  }
+
+  function closePanel() {
+    openPanel(null);
   }
 
   function rotateAroundFan(delta) {
@@ -693,7 +812,6 @@
     state.fan.radius = 0.42 * Math.min(w, h);
     state.fanLabels = {};
     selectedId = null;
-    pendingHeading = null;
     scaleMode = false;
     scaleDraft = null;
     fitPhoto();
@@ -748,6 +866,8 @@
       photo: state.photo,
       photoRot: state.photoRot,
       fan: state.fan,
+      overlay: state.overlay,
+      lastFanMode: state.lastFanMode,
       view: { zoom: view.zoom, panX: view.panX, panY: view.panY, fitZoom: view.fitZoom },
       lines: state.lines,
       fanLabels: state.fanLabels,
@@ -779,7 +899,13 @@
       state.photo.h = image.height;
       state.photoRot = Number(data.photoRot) || 0;
       state.fan = { ...state.fan, ...data.fan };
-      state.lines = Array.isArray(data.lines) ? data.lines : [];
+      if (state.fan.mode === 'compass') state.fan.mode = '360';
+      state.lastFanMode = FAN_MODES.includes(data.lastFanMode) ? data.lastFanMode : state.fan.mode;
+      state.overlay = data.overlay === 'compass' || data.fan.mode === 'compass' ? 'compass' : 'fan';
+      if (!FAN_MODES.includes(state.fan.mode)) state.fan.mode = state.lastFanMode;
+      state.lines = Array.isArray(data.lines)
+        ? data.lines.map((line) => ({ ...line, locked: line.locked !== false }))
+        : [];
       state.fanLabels = data.fanLabels || {};
       state.labelsOn = data.labelsOn !== false;
       state.grid = { ...state.grid, ...(data.grid || {}) };
@@ -794,7 +920,6 @@
         fitPhoto();
       }
       selectedId = null;
-      pendingHeading = null;
       scaleMode = false;
       clearHistory();
       syncUi();
@@ -827,6 +952,7 @@
     view.zoom = 1;
     drawGrid(octx);
     drawFan(octx);
+    if (state.overlay === 'compass') drawCompass(octx);
     drawLines(octx);
     view.zoom = savedZoom;
 
@@ -841,7 +967,7 @@
     octx.font = '700 16px "Segoe UI", sans-serif';
     octx.textAlign = 'center';
     octx.textBaseline = 'middle';
-    for (const label of rayLabels(state.fan.mode)) {
+    for (const label of rayLabels(activeMode())) {
       const dir = headingDir(label, state.fan.rot);
       const tip = toExport(state.fan.x + dir.x * state.fan.radius, state.fan.y + dir.y * state.fan.radius);
       const meta = ensureFanLabel(label);
@@ -917,17 +1043,68 @@
       lenB: len,
       color: LINE_COLORS[state.lines.length % LINE_COLORS.length],
       hidden: false,
-      labelX: pt.x + 36,
-      labelY: pt.y - 36,
+      locked: false,
+      labelX: pt.x + 56,
+      labelY: pt.y - 56,
       labelText: '',
       labelCustom: false,
     };
     state.lines.push(line);
     selectedId = line.id;
-    pendingHeading = null;
     canvas.style.cursor = 'grab';
+    closePanel();
     syncUi();
     draw();
+    toast('Pinch to set length. Drag to move. Lock when done.');
+  }
+
+  function dropLineAtViewCenter(heading) {
+    if (!state.photo) return;
+    pushHistory();
+    addDroppedLine(viewCenterPhoto(), heading);
+  }
+
+  function fanHandlePoints() {
+    const center = photoToScreen(state.fan.x, state.fan.y);
+    const move = { x: center.x + 70, y: center.y };
+    const dir = headingDir(0, state.fan.rot);
+    const tip = photoToScreen(
+      state.fan.x + dir.x * state.fan.radius * 0.82,
+      state.fan.y + dir.y * state.fan.radius * 0.82,
+    );
+    return { center, move, rotate: tip };
+  }
+
+  function hitFanMoveHandle(sx, sy) {
+    const { move } = fanHandlePoints();
+    return Math.hypot(sx - move.x, sy - move.y) <= 18;
+  }
+
+  function hitFanRotateHandle(sx, sy) {
+    const { rotate } = fanHandlePoints();
+    return Math.hypot(sx - rotate.x, sy - rotate.y) <= 18;
+  }
+
+  function nudgeFan(dx, dy) {
+    if (!state.photo) return;
+    pushHistory();
+    const origin = photoToScreen(state.fan.x, state.fan.y);
+    const next = screenToPhoto(origin.x + dx, origin.y + dy);
+    state.fan.x = next.x;
+    state.fan.y = next.y;
+    draw();
+  }
+
+  function setFanRotationFromPointer(sx, sy) {
+    const center = photoToScreen(state.fan.x, state.fan.y);
+    const dx = sx - center.x;
+    const dy = sy - center.y;
+    const heading = (Math.atan2(-dy, -dx) * 180) / Math.PI;
+    if (state.lock) {
+      const delta = heading - state.fan.rot;
+      rotateAroundFan(delta);
+    }
+    state.fan.rot = wrap360(heading);
   }
 
   function canvasPoint(event) {
@@ -945,29 +1122,74 @@
     pointers.set(event.pointerId, canvasPoint(event));
     if (pointers.size === 2) {
       const pts = [...pointers.values()];
-      gesture = {
-        type: 'pinch',
-        startDist: Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y),
-        startZoom: view.zoom,
-        startPanX: view.panX,
-        startPanY: view.panY,
-        midX: (pts[0].x + pts[1].x) / 2,
-        midY: (pts[0].y + pts[1].y) / 2,
-      };
+      const unlocked = selectedUnlockedLine();
+      if (unlocked) {
+        gesture = {
+          type: 'line-pinch',
+          id: unlocked.id,
+          startDist: Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y),
+          startLenA: unlocked.lenA,
+          startLenB: unlocked.lenB,
+        };
+      } else {
+        gesture = {
+          type: 'pinch',
+          startDist: Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y),
+          startZoom: view.zoom,
+          startPanX: view.panX,
+          startPanY: view.panY,
+          midX: (pts[0].x + pts[1].x) / 2,
+          midY: (pts[0].y + pts[1].y) / 2,
+        };
+      }
       pushHistory();
       return;
     }
     const p = canvasPoint(event);
-    if (pendingHeading != null) {
-      pushHistory();
-      addDroppedLine(screenToPhoto(p.x, p.y), pendingHeading);
-      gesture = { type: 'none' };
-      return;
-    }
     if (scaleMode) {
       const pt = screenToPhoto(p.x, p.y);
       scaleDraft = { x1: pt.x, y1: pt.y, x2: pt.x, y2: pt.y };
       gesture = { type: 'scale' };
+      return;
+    }
+    const endHit = hitLineEnd(p.x, p.y);
+    if (endHit && !endHit.line.locked) {
+      pushHistory();
+      selectedId = endHit.line.id;
+      gesture = { type: 'length', id: endHit.line.id, side: endHit.side };
+      syncUi();
+      draw();
+      return;
+    }
+    if (hitFanRotateHandle(p.x, p.y)) {
+      pushHistory();
+      gesture = { type: 'fan-rotate' };
+      return;
+    }
+    if (hitFanMoveHandle(p.x, p.y) || hitFanCenter(p.x, p.y)) {
+      pushHistory();
+      gesture = { type: 'fan', startPhoto: screenToPhoto(p.x, p.y), origX: state.fan.x, origY: state.fan.y };
+      return;
+    }
+    const lineHit = hitLine(p.x, p.y);
+    if (lineHit) {
+      selectedId = lineHit.id;
+      if (!lineHit.locked) {
+        pushHistory();
+        gesture = {
+          type: 'move-line',
+          id: lineHit.id,
+          startPhoto: screenToPhoto(p.x, p.y),
+          origX: lineHit.x,
+          origY: lineHit.y,
+          origLabelX: lineHit.labelX,
+          origLabelY: lineHit.labelY,
+        };
+      } else {
+        gesture = { type: 'select' };
+      }
+      syncUi();
+      draw();
       return;
     }
     const labelHit = hitLabel(p.x, p.y);
@@ -976,30 +1198,13 @@
       gesture = { type: 'label', hit: labelHit, start: p, moved: false };
       return;
     }
-    const endHit = hitLineEnd(p.x, p.y);
-    if (endHit) {
+    if (moveFanMode) {
       pushHistory();
-      selectedId = endHit.line.id;
-      gesture = { type: 'length', id: endHit.line.id, side: endHit.side };
-      syncUi();
-      draw();
-      return;
-    }
-    const lineHit = hitLine(p.x, p.y);
-    if (lineHit) {
-      selectedId = lineHit.id;
-      gesture = { type: 'select' };
-      syncUi();
-      draw();
-      return;
-    }
-    if (hitFanCenter(p.x, p.y)) {
-      pushHistory();
-      gesture = { type: 'fan', startPhoto: screenToPhoto(p.x, p.y), origX: state.fan.x, origY: state.fan.y };
+      gesture = { type: 'fan', startPhoto: screenToPhoto(p.x, p.y), origX: state.fan.x, origY: state.fan.y, start: p };
       return;
     }
     pushHistory();
-    gesture = { type: 'pan', start: p, panX: view.panX, panY: view.panY };
+    gesture = { type: 'pan', start: p, panX: view.panX, panY: view.panY, moved: false };
     canvas.classList.add('panning');
   }
 
@@ -1008,6 +1213,19 @@
     if (pointers.has(event.pointerId)) pointers.set(event.pointerId, canvasPoint(event));
     if (!gesture) return;
     const p = canvasPoint(event);
+    if (gesture.type === 'line-pinch' && pointers.size >= 2) {
+      const pts = [...pointers.values()];
+      const distNow = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+      const line = state.lines.find((item) => item.id === gesture.id);
+      if (line && !line.locked) {
+        const factor = distNow / (gesture.startDist || 1);
+        line.lenA = Math.max(4, gesture.startLenA * factor);
+        line.lenB = Math.max(4, gesture.startLenB * factor);
+        updateLineEditor();
+        draw();
+      }
+      return;
+    }
     if (gesture.type === 'pinch' && pointers.size >= 2) {
       const pts = [...pointers.values()];
       const distNow = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
@@ -1020,6 +1238,7 @@
       return;
     }
     if (gesture.type === 'pan') {
+      gesture.moved = gesture.moved || Math.hypot(p.x - gesture.start.x, p.y - gesture.start.y) > 4;
       view.panX = gesture.panX + (p.x - gesture.start.x);
       view.panY = gesture.panY + (p.y - gesture.start.y);
       draw();
@@ -1032,16 +1251,34 @@
       draw();
       return;
     }
+    if (gesture.type === 'fan-rotate') {
+      setFanRotationFromPointer(p.x, p.y);
+      syncUi();
+      draw();
+      return;
+    }
+    if (gesture.type === 'move-line') {
+      const line = state.lines.find((item) => item.id === gesture.id);
+      if (!line || line.locked) return;
+      const now = screenToPhoto(p.x, p.y);
+      const dx = now.x - gesture.startPhoto.x;
+      const dy = now.y - gesture.startPhoto.y;
+      line.x = gesture.origX + dx;
+      line.y = gesture.origY + dy;
+      line.labelX = gesture.origLabelX + dx;
+      line.labelY = gesture.origLabelY + dy;
+      draw();
+      return;
+    }
     if (gesture.type === 'length') {
       const line = state.lines.find((item) => item.id === gesture.id);
-      if (!line) return;
+      if (!line || line.locked) return;
       const pt = screenToPhoto(p.x, p.y);
       const dir = headingDir(line.heading, state.fan.rot);
       const proj = (pt.x - line.x) * dir.x + (pt.y - line.y) * dir.y;
       if (gesture.side === 'A') line.lenA = Math.max(4, proj);
       else line.lenB = Math.max(4, -proj);
       updateLineEditor();
-      updateReadout();
       draw();
       return;
     }
@@ -1090,7 +1327,12 @@
       }
       scaleMode = false;
     }
-    if (pointers.size < 2 && gesture && gesture.type === 'pinch') gesture = null;
+    if (gesture && gesture.type === 'pan' && !gesture.moved && pointers.size === 0) {
+      history.pop();
+      syncUndo();
+      closePanel();
+    }
+    if (pointers.size < 2 && gesture && (gesture.type === 'pinch' || gesture.type === 'line-pinch')) gesture = null;
     if (pointers.size === 0) gesture = null;
     draw();
   }
@@ -1128,10 +1370,7 @@
       btn.className = `btn${isOddTen(h) ? ' odd' : ''}`;
       btn.textContent = `${h}°`;
       btn.addEventListener('click', () => {
-        pendingHeading = h;
-        canvas.style.cursor = 'crosshair';
-        openPanel(null);
-        toast(`Tap the photo to drop a ${h}° line`);
+        dropLineAtViewCenter(h);
       });
       els.headingGrid.appendChild(btn);
     }
@@ -1146,14 +1385,42 @@
     canvas.addEventListener('wheel', (event) => {
       if (!state.photo) return;
       event.preventDefault();
+      const unlocked = selectedUnlockedLine();
+      if (unlocked) {
+        if (!wheelHistoryArmed) {
+          pushHistory();
+          wheelHistoryArmed = true;
+        }
+        clearTimeout(wheelHistoryTimer);
+        wheelHistoryTimer = setTimeout(() => {
+          wheelHistoryArmed = false;
+        }, 400);
+        scaleLineLengths(unlocked, event.deltaY < 0 ? 1.06 : 1 / 1.06);
+        updateLineEditor();
+        draw();
+        return;
+      }
       const p = canvasPoint(event);
       zoomAt(event.deltaY < 0 ? 1.12 : 1 / 1.12, p.x, p.y);
     }, { passive: false });
 
-    document.getElementById('btn-readout-toggle').addEventListener('click', () => {
-      els.readout.classList.toggle('collapsed');
-      els.readout.dataset.opened = els.readout.classList.contains('collapsed') ? '' : '1';
+    document.getElementById('btn-panel-close').addEventListener('click', closePanel);
+    document.getElementById('btn-line-x').addEventListener('click', () => {
+      selectedId = null;
+      syncUi();
+      draw();
     });
+    document.getElementById('btn-move-fan').addEventListener('click', () => {
+      moveFanMode = !moveFanMode;
+      syncUi();
+      toast(moveFanMode ? 'Drag anywhere to move the fan' : 'Move fan off');
+    });
+    for (const btn of document.querySelectorAll('[data-nudge]')) {
+      btn.addEventListener('click', () => {
+        const [dx, dy] = btn.dataset.nudge.split(',').map(Number);
+        nudgeFan(dx, dy);
+      });
+    }
     document.getElementById('btn-photo').addEventListener('click', () => els.photoFile.click());
     document.getElementById('btn-photo-hint').addEventListener('click', () => els.photoFile.click());
     els.photoFile.addEventListener('change', () => loadPhotoFile(els.photoFile.files && els.photoFile.files[0]));
@@ -1177,6 +1444,21 @@
       pushHistory();
       const index = FAN_MODES.indexOf(state.fan.mode);
       state.fan.mode = FAN_MODES[(index + 1) % FAN_MODES.length];
+      state.lastFanMode = state.fan.mode;
+      state.overlay = 'fan';
+      syncUi();
+      draw();
+    });
+    document.getElementById('btn-compass').addEventListener('click', () => {
+      if (!state.photo) return;
+      pushHistory();
+      if (state.overlay === 'compass') {
+        state.overlay = 'fan';
+        state.fan.mode = state.lastFanMode;
+      } else {
+        state.lastFanMode = state.fan.mode;
+        state.overlay = 'compass';
+      }
       syncUi();
       draw();
     });
@@ -1231,10 +1513,7 @@
         toast('Type a heading such as 47.5');
         return;
       }
-      pendingHeading = wrap360(value);
-      canvas.style.cursor = 'crosshair';
-      openPanel(null);
-      toast(`Tap the photo to drop a ${pendingHeading}° line`);
+      dropLineAtViewCenter(wrap360(value));
     });
 
     document.getElementById('btn-draw-scale').addEventListener('click', () => {
@@ -1311,12 +1590,7 @@
       if (!line) return;
       if (record) pushHistory();
       const heading = Number(document.getElementById('line-heading').value);
-      const lenA = Number(document.getElementById('line-len-a').value);
-      const lenB = Number(document.getElementById('line-len-b').value);
-      const ppu = pixelsPerUnit();
       if (Number.isFinite(heading)) line.heading = wrap360(heading);
-      if (lenA > 0) line.lenA = ppu ? lenA * ppu : lenA;
-      if (lenB > 0) line.lenB = ppu ? lenB * ppu : lenB;
       line.color = document.getElementById('line-color').value;
       line.hidden = document.getElementById('line-hidden').checked;
       const text = document.getElementById('line-label').value.trim();
@@ -1327,9 +1601,18 @@
       syncUi();
       draw();
     };
-    for (const id of ['line-heading', 'line-len-a', 'line-len-b', 'line-color', 'line-hidden', 'line-label']) {
+    for (const id of ['line-heading', 'line-color', 'line-hidden', 'line-label']) {
       document.getElementById(id).addEventListener('change', () => applyLineField(true));
     }
+    document.getElementById('btn-line-lock').addEventListener('click', () => {
+      const line = selectedLine();
+      if (!line) return;
+      pushHistory();
+      line.locked = !line.locked;
+      syncUi();
+      draw();
+      toast(line.locked ? 'Line locked' : 'Line unlocked');
+    });
     document.getElementById('btn-line-delete').addEventListener('click', () => {
       if (!selectedId) return;
       pushHistory();
@@ -1431,8 +1714,10 @@
         grid: clone(state.grid),
         scale: clone(state.scale),
         lock: state.lock,
+        overlay: state.overlay,
+        lastFanMode: state.lastFanMode,
         history: history.length,
-        pendingHeading,
+        moveFanMode,
       };
     },
     photoToScreen,

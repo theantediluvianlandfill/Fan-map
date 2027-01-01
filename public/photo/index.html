@@ -48,36 +48,39 @@
       <button type="button" id="btn-photo-hint" class="btn gold">Choose photo</button>
     </div>
 
-    <aside id="readout" hidden>
-      <button type="button" id="btn-readout-toggle" class="readout-title">Measurements</button>
-      <p id="scale-warning">
-        Lengths are only accurate for features that are roughly flat and square to the camera. Perspective and lens distortion change apparent length.
-      </p>
-      <div id="scale-status">Scale not set</div>
-      <ul id="measure-list"></ul>
-    </aside>
-
     <aside id="line-editor" hidden>
+      <button type="button" id="btn-line-x" class="panel-close" aria-label="Close dropped line panel">✕</button>
       <div class="readout-title">Dropped line</div>
-      <label>Heading <input id="line-heading" type="number" step="0.1" /></label>
-      <label>Length side A <input id="line-len-a" type="number" min="1" step="0.1" /></label>
-      <label>Length side B <input id="line-len-b" type="number" min="1" step="0.1" /></label>
-      <label>Color <input id="line-color" type="color" /></label>
-      <label class="check"><input id="line-hidden" type="checkbox" /> Hide line</label>
-      <label>Label <input id="line-label" type="text" maxlength="80" /></label>
+      <p id="line-hint" class="panel-label">Pinch to set length. Drag to move. Lock when done.</p>
       <div class="row-actions">
+        <button type="button" id="btn-line-lock" class="btn gold">Lock</button>
         <button type="button" id="btn-line-delete" class="btn danger">Delete</button>
         <button type="button" id="btn-line-close" class="btn">Close</button>
       </div>
+      <div class="compact-row">
+        <label>Heading <input id="line-heading" type="number" step="0.1" /></label>
+        <div id="line-length-readout" class="length-readout">Length: —</div>
+      </div>
+      <div class="compact-row">
+        <label class="color-row">Color <input id="line-color" type="color" /></label>
+        <label class="check"><input id="line-hidden" type="checkbox" /> Hide</label>
+      </div>
+      <label>Label <input id="line-label" type="text" maxlength="80" /></label>
     </aside>
 
     <footer id="bottom">
       <div id="panel" hidden>
+        <button type="button" id="btn-panel-close" class="panel-close" aria-label="Close panel">✕</button>
         <div id="panel-fan" class="panel-body" hidden>
-          <div class="panel-label">Fan mode cycles Up, Down, and 360°.</div>
+          <div class="panel-label">Fan mode cycles Up, Down, and 360°. Compass is a separate toggle.</div>
         </div>
-        <div id="panel-rotate-fan" class="panel-body" hidden>
-          <div class="rotate-offset">Fan rotation <strong id="fan-rot-val">0.00</strong>°</div>
+        <div id="panel-rotate-fan" class="panel-body rotate-strip" hidden>
+          <div class="rotate-strip-row">
+            <div class="rotate-offset">Fan <strong id="fan-rot-val">0.00</strong>°</div>
+            <input id="fan-rot-input" type="number" step="0.01" aria-label="Fan rotation" />
+            <button type="button" id="btn-fan-reset" class="btn chip">Reset</button>
+            <button type="button" id="btn-move-fan" class="btn chip" aria-pressed="false">Move fan</button>
+          </div>
           <div class="rotate-steps">
             <button type="button" class="btn chip" data-rot="fan" data-delta="-1">−1°</button>
             <button type="button" class="btn chip" data-rot="fan" data-delta="1">+1°</button>
@@ -86,13 +89,23 @@
             <button type="button" class="btn chip" data-rot="fan" data-delta="-0.01">−0.01°</button>
             <button type="button" class="btn chip" data-rot="fan" data-delta="0.01">+0.01°</button>
           </div>
-          <label class="field">Typed value
-            <input id="fan-rot-input" type="number" step="0.01" />
-          </label>
-          <button type="button" id="btn-fan-reset" class="btn">Reset fan rotation</button>
+          <div class="nudge-row">
+            <button type="button" class="btn chip" data-nudge="-1,0,1">L1</button>
+            <button type="button" class="btn chip" data-nudge="1,0,1">R1</button>
+            <button type="button" class="btn chip" data-nudge="0,-1,1">U1</button>
+            <button type="button" class="btn chip" data-nudge="0,1,1">D1</button>
+            <button type="button" class="btn chip" data-nudge="-10,0,10">L10</button>
+            <button type="button" class="btn chip" data-nudge="10,0,10">R10</button>
+            <button type="button" class="btn chip" data-nudge="0,-10,10">U10</button>
+            <button type="button" class="btn chip" data-nudge="0,10,10">D10</button>
+          </div>
         </div>
-        <div id="panel-rotate-photo" class="panel-body" hidden>
-          <div class="rotate-offset">Photo rotation <strong id="photo-rot-val">0.00</strong>°</div>
+        <div id="panel-rotate-photo" class="panel-body rotate-strip" hidden>
+          <div class="rotate-strip-row">
+            <div class="rotate-offset">Photo <strong id="photo-rot-val">0.00</strong>°</div>
+            <input id="photo-rot-input" type="number" step="0.01" aria-label="Photo rotation" />
+            <button type="button" id="btn-photo-reset" class="btn chip">Reset</button>
+          </div>
           <div class="rotate-steps">
             <button type="button" class="btn chip" data-rot="photo" data-delta="-1">−1°</button>
             <button type="button" class="btn chip" data-rot="photo" data-delta="1">+1°</button>
@@ -101,59 +114,58 @@
             <button type="button" class="btn chip" data-rot="photo" data-delta="-0.01">−0.01°</button>
             <button type="button" class="btn chip" data-rot="photo" data-delta="0.01">+0.01°</button>
           </div>
-          <label class="field">Typed value
-            <input id="photo-rot-input" type="number" step="0.01" />
-          </label>
-          <button type="button" id="btn-photo-reset" class="btn">Reset photo rotation</button>
         </div>
         <div id="panel-drop" class="panel-body" hidden>
-          <div class="panel-label">Pick a heading, then tap the photo. The line runs both ways through that point.</div>
+          <div class="panel-label">Pick a heading. The line drops in the center. Pinch to set length, drag to move, then Lock.</div>
           <div id="heading-grid" class="heading-grid"></div>
-          <label class="field">Exact heading
-            <input id="custom-heading" type="number" step="0.1" placeholder="47.5" />
-          </label>
-          <button type="button" id="btn-custom-heading" class="btn gold">Use exact heading</button>
+          <div class="compact-row">
+            <input id="custom-heading" type="number" step="0.1" placeholder="47.5" aria-label="Exact heading" />
+            <button type="button" id="btn-custom-heading" class="btn gold">Use heading</button>
+          </div>
         </div>
         <div id="panel-scale" class="panel-body" hidden>
-          <div class="panel-label">Draw a line across something of known size, then type its real length.</div>
-          <button type="button" id="btn-draw-scale" class="btn gold">Draw scale line</button>
-          <label class="field">Known length
-            <input id="scale-length" type="number" min="0" step="any" placeholder="10" />
-          </label>
-          <label class="field">Unit
-            <select id="scale-unit">
+          <p id="scale-warning">
+            Lengths are only accurate for features roughly flat and square to the camera. Perspective and lens distortion change apparent length.
+          </p>
+          <div class="compact-row">
+            <button type="button" id="btn-draw-scale" class="btn gold">Draw scale line</button>
+            <input id="scale-length" type="number" min="0" step="any" placeholder="10" aria-label="Known length" />
+            <select id="scale-unit" aria-label="Unit">
               <option value="ft">feet</option>
               <option value="in">inches</option>
               <option value="m">meters</option>
               <option value="mi">miles</option>
               <option value="km">km</option>
             </select>
-          </label>
-          <button type="button" id="btn-apply-scale" class="btn">Apply scale</button>
-          <button type="button" id="btn-clear-scale" class="btn">Clear scale</button>
+          </div>
+          <div class="compact-row">
+            <button type="button" id="btn-apply-scale" class="btn">Apply scale</button>
+            <button type="button" id="btn-clear-scale" class="btn">Clear scale</button>
+          </div>
         </div>
         <div id="panel-grid" class="panel-body" hidden>
-          <label class="check"><input id="grid-on" type="checkbox" /> Show grid</label>
-          <label class="field">Spacing <span id="grid-spacing-unit">px</span>
-            <input id="grid-spacing" type="number" min="0.1" step="any" value="50" />
-          </label>
-          <label class="check"><input id="grid-follow-fan" type="checkbox" /> Follow fan rotation</label>
+          <div class="compact-row">
+            <label class="check"><input id="grid-on" type="checkbox" /> Grid</label>
+            <input id="grid-spacing" type="number" min="0.1" step="any" value="50" aria-label="Grid spacing" />
+            <span id="grid-spacing-unit">px</span>
+            <label class="check"><input id="grid-follow-fan" type="checkbox" /> Follow fan</label>
+          </div>
         </div>
         <div id="panel-labels" class="panel-body" hidden>
           <label class="check"><input id="labels-on" type="checkbox" checked /> Show blueprint labels</label>
-          <div class="panel-label">Drag a label to move it. The leader line follows. Tap label text to edit.</div>
         </div>
         <div id="panel-opacity" class="panel-body" hidden>
-          <label class="slider-row">Fan opacity <strong id="opacity-val">80</strong>%
+          <label class="slider-row">Opacity <strong id="opacity-val">80</strong>%
             <input id="opacity" type="range" min="10" max="100" step="1" value="80" />
           </label>
-          <label class="slider-row">Line thickness <strong id="width-val">2.0</strong> px
+          <label class="slider-row">Thickness <strong id="width-val">2.0</strong> px
             <input id="line-width" type="range" min="0.5" max="6" step="0.5" value="2" />
           </label>
         </div>
       </div>
       <div id="bottom-buttons">
         <button type="button" id="btn-fan-mode" class="btn chip">Fan: Up</button>
+        <button type="button" id="btn-compass" class="btn chip" aria-pressed="false">Fan</button>
         <button type="button" id="btn-rotate-fan" class="btn chip" aria-expanded="false">Rotate fan</button>
         <button type="button" id="btn-rotate-photo" class="btn chip" aria-expanded="false">Rotate photo</button>
         <button type="button" id="btn-lock" class="btn chip" aria-pressed="false">Lock</button>
