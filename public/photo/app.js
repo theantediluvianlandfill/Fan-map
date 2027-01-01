@@ -59,6 +59,7 @@
       grid: { on: false, spacing: 50, followFan: false },
       scale: null,
       lock: false,
+      lastLineWidth: 2,
     };
   }
 
@@ -79,6 +80,7 @@
       grid: state.grid,
       scale: state.scale,
       lock: state.lock,
+      lastLineWidth: state.lastLineWidth,
     });
   }
 
@@ -96,6 +98,7 @@
     state.grid = clone(snap.grid);
     state.scale = clone(snap.scale);
     state.lock = snap.lock;
+    state.lastLineWidth = Number(snap.lastLineWidth) || 2;
     selectedId = null;
     syncUi();
     draw();
@@ -393,18 +396,12 @@
       const ends = lineEndpoints(line);
       target.save();
       target.strokeStyle = line.color;
-      target.lineWidth = (line.id === selectedId ? state.fan.lineWidth + 1.5 : state.fan.lineWidth) / view.zoom;
+      target.lineWidth = lineWidthOf(line) / view.zoom;
       target.lineCap = 'round';
       target.beginPath();
       target.moveTo(ends.a.x, ends.a.y);
       target.lineTo(ends.b.x, ends.b.y);
       target.stroke();
-      target.fillStyle = line.color;
-      for (const pt of [ends.a, ends.b, { x: line.x, y: line.y }]) {
-        target.beginPath();
-        target.arc(pt.x, pt.y, 5 / view.zoom, 0, Math.PI * 2);
-        target.fill();
-      }
       target.restore();
     }
     if (state.scale) {
@@ -428,6 +425,45 @@
       target.stroke();
       target.restore();
     }
+  }
+
+  function syncLineThickness(line) {
+    const slider = document.getElementById('line-thickness');
+    const preview = document.getElementById('line-thickness-preview');
+    if (!slider || !preview || !line) return;
+    const width = lineWidthOf(line);
+    slider.value = String(width);
+    const pctx = preview.getContext('2d');
+    pctx.clearRect(0, 0, preview.width, preview.height);
+    pctx.strokeStyle = line.color || '#d4af37';
+    pctx.lineWidth = width;
+    pctx.lineCap = 'round';
+    pctx.beginPath();
+    pctx.moveTo(8, preview.height / 2);
+    pctx.lineTo(preview.width - 8, preview.height / 2);
+    pctx.stroke();
+  }
+
+  function setSelectedLineWidth(value, record) {
+    const line = selectedLine();
+    if (!line) return;
+    if (record) pushHistory();
+    line.width = lineWidthOf({ width: value });
+    state.lastLineWidth = line.width;
+    syncLineThickness(line);
+    draw();
+  }
+
+  function lineWidthOf(line) {
+    const width = Number(line && line.width);
+    return Number.isFinite(width) ? Math.max(0.5, Math.min(12, width)) : 2;
+  }
+
+  function drawJoinDot(target, x, y, widthPx, color) {
+    target.fillStyle = color;
+    target.beginPath();
+    target.arc(x, y, Math.max(0.25, widthPx / 2), 0, Math.PI * 2);
+    target.fill();
   }
 
   function drawScreenLabel(text, x, y, color) {
@@ -460,6 +496,7 @@
         ctx.moveTo(tip.x, tip.y);
         ctx.lineTo(pos.x, pos.y);
         ctx.stroke();
+        drawJoinDot(ctx, tip.x, tip.y, state.fan.lineWidth, isOddTen(label) ? '#E61E1E' : '#FFFFFF');
       }
       drawScreenLabel(meta.custom ? meta.text : fanLabelText(label), pos.x, pos.y, isOddTen(label) ? '#E61E1E' : '#FFFFFF');
     }
@@ -475,6 +512,7 @@
       ctx.moveTo(anchor.x, anchor.y);
       ctx.lineTo(pos.x, pos.y);
       ctx.stroke();
+      drawJoinDot(ctx, anchor.x, anchor.y, lineWidthOf(line), line.color);
       const text = line.labelCustom ? line.labelText : defaultLabelText(line);
       drawScreenLabel(text, pos.x, pos.y, line.color);
     }
@@ -499,7 +537,7 @@
   }
 
   function drawCompass(target) {
-    const radius = state.fan.radius;
+    const radius = compassRingRadius();
     target.save();
     target.globalAlpha = state.fan.opacity;
     target.lineCap = 'butt';
@@ -519,7 +557,7 @@
 
   function drawFanHandles() {
     if (!state.photo) return;
-    const { center, move, rotate } = fanHandlePoints();
+    const { center, move } = fanHandlePoints();
     ctx.save();
     ctx.strokeStyle = '#d4af37';
     ctx.lineWidth = 1.5;
@@ -537,23 +575,17 @@
     ctx.beginPath();
     ctx.arc(move.x, move.y, 9, 0, Math.PI * 2);
     ctx.fill();
-    ctx.fillStyle = '#ffffff';
-    ctx.beginPath();
-    ctx.arc(rotate.x, rotate.y, 8, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = '#111';
-    ctx.stroke();
     ctx.restore();
 
     if (state.overlay === 'compass') {
-      const radiusPx = state.fan.radius * view.zoom;
+      const radiusPx = compassRingRadius() * view.zoom;
       const step = window.innerWidth > 720 && radiusPx > 280 ? 5 : 10;
       for (let deg = 0; deg < 360; deg += step) {
         if (step === 10 && deg % 10 !== 0) continue;
         const dir = headingDir(deg, state.fan.rot);
         const pos = photoToScreen(
-          state.fan.x + dir.x * state.fan.radius * 1.16,
-          state.fan.y + dir.y * state.fan.radius * 1.16,
+          state.fan.x + dir.x * compassRingRadius() * 1.16,
+          state.fan.y + dir.y * compassRingRadius() * 1.16,
         );
         if (step === 5 && deg % 10 !== 0) {
           drawScreenLabel(`${deg}°`, pos.x, pos.y, '#f0d78c');
@@ -655,6 +687,7 @@
     document.getElementById('opacity-val').textContent = String(Math.round(state.fan.opacity * 100));
     els.lineWidth.value = String(state.fan.lineWidth);
     document.getElementById('width-val').textContent = state.fan.lineWidth.toFixed(1);
+    syncRayControls();
     els.labelsOn.checked = state.labelsOn;
     els.gridOn.checked = state.grid.on;
     els.gridFollow.checked = state.grid.followFan;
@@ -681,6 +714,7 @@
     document.getElementById('line-color').value = line.color;
     document.getElementById('line-hidden').checked = line.hidden;
     document.getElementById('line-label').value = line.labelCustom ? line.labelText : defaultLabelText(line);
+    syncLineThickness(line);
     const lockBtn = document.getElementById('btn-line-lock');
     lockBtn.textContent = line.locked ? 'Unlock' : 'Lock';
     document.getElementById('line-hint').textContent = line.locked
@@ -698,6 +732,7 @@
       grid: 'panel-grid',
       labels: 'panel-labels',
       opacity: 'panel-opacity',
+      rays: 'panel-rays',
     };
     const next = name || null;
     els.panel.hidden = !next;
@@ -715,6 +750,7 @@
       grid: 'btn-grid',
       labels: 'btn-labels',
       opacity: 'btn-opacity',
+      rays: 'btn-rays',
     };
     if (next && btnMap[next]) document.getElementById(btnMap[next]).setAttribute('aria-expanded', 'true');
     updateLineEditor();
@@ -810,6 +846,7 @@
     state.fan.x = w / 2;
     state.fan.y = h / 2;
     state.fan.radius = 0.42 * Math.min(w, h);
+    syncRayControls();
     state.fanLabels = {};
     selectedId = null;
     scaleMode = false;
@@ -875,6 +912,7 @@
       grid: state.grid,
       scale: state.scale,
       lock: state.lock,
+      lastLineWidth: state.lastLineWidth,
     };
     const blob = new Blob([JSON.stringify(payload)], { type: 'application/json' });
     downloadBlob(blob, stampName('photo-fan', 'json'));
@@ -899,18 +937,20 @@
       state.photo.h = image.height;
       state.photoRot = Number(data.photoRot) || 0;
       state.fan = { ...state.fan, ...data.fan };
+      state.fan.radius = clampRayLength(Number(state.fan.radius) || compassRingRadius());
       if (state.fan.mode === 'compass') state.fan.mode = '360';
       state.lastFanMode = FAN_MODES.includes(data.lastFanMode) ? data.lastFanMode : state.fan.mode;
       state.overlay = data.overlay === 'compass' || data.fan.mode === 'compass' ? 'compass' : 'fan';
       if (!FAN_MODES.includes(state.fan.mode)) state.fan.mode = state.lastFanMode;
       state.lines = Array.isArray(data.lines)
-        ? data.lines.map((line) => ({ ...line, locked: line.locked !== false }))
+        ? data.lines.map((line) => ({ ...line, locked: line.locked !== false, width: lineWidthOf(line) }))
         : [];
       state.fanLabels = data.fanLabels || {};
       state.labelsOn = data.labelsOn !== false;
       state.grid = { ...state.grid, ...(data.grid || {}) };
       state.scale = data.scale || null;
       state.lock = Boolean(data.lock);
+      state.lastLineWidth = lineWidthOf({ width: data.lastLineWidth });
       if (data.view) {
         view.zoom = data.view.zoom || 1;
         view.panX = data.view.panX || 0;
@@ -980,6 +1020,7 @@
         octx.moveTo(tip.x, tip.y);
         octx.lineTo(pos.x, pos.y);
         octx.stroke();
+        drawJoinDot(octx, tip.x, tip.y, state.fan.lineWidth, isOddTen(label) ? '#E61E1E' : '#FFFFFF');
       }
       const text = meta.custom ? meta.text : fanLabelText(label);
       octx.lineWidth = 4;
@@ -999,6 +1040,7 @@
         octx.moveTo(anchor.x, anchor.y);
         octx.lineTo(pos.x, pos.y);
         octx.stroke();
+        drawJoinDot(octx, anchor.x, anchor.y, lineWidthOf(line), line.color);
         const text = line.labelCustom ? line.labelText : defaultLabelText(line);
         octx.lineWidth = 4;
         octx.strokeStyle = 'rgba(0,0,0,0.85)';
@@ -1042,6 +1084,7 @@
       lenA: len,
       lenB: len,
       color: LINE_COLORS[state.lines.length % LINE_COLORS.length],
+      width: state.lastLineWidth || 2,
       hidden: false,
       locked: false,
       labelX: pt.x + 56,
@@ -1064,25 +1107,66 @@
     addDroppedLine(viewCenterPhoto(), heading);
   }
 
+  function compassRingRadius() {
+    if (!state.photo) return state.fan.radius;
+    return 0.42 * Math.min(state.photo.w, state.photo.h);
+  }
+
+  function rayLengthLimits() {
+    if (!state.photo) return { min: 20, max: 400 };
+    const minDim = Math.min(state.photo.w, state.photo.h);
+    const diag = Math.hypot(state.photo.w, state.photo.h);
+    return { min: Math.max(16, minDim * 0.08), max: diag * 1.6 };
+  }
+
+  function clampRayLength(value) {
+    const { min, max } = rayLengthLimits();
+    return Math.max(min, Math.min(max, value));
+  }
+
+  function fullRayLength() {
+    if (!state.photo) return state.fan.radius;
+    const corners = [
+      [0, 0],
+      [state.photo.w, 0],
+      [0, state.photo.h],
+      [state.photo.w, state.photo.h],
+    ];
+    let farthest = 0;
+    for (const [x, y] of corners) {
+      farthest = Math.max(farthest, Math.hypot(x - state.fan.x, y - state.fan.y));
+    }
+    return clampRayLength(farthest);
+  }
+
+  function setRayLength(value, record) {
+    if (!state.photo) return;
+    if (record) pushHistory();
+    state.fan.radius = clampRayLength(value);
+    syncRayControls();
+    draw();
+  }
+
+  function syncRayControls() {
+    const slider = document.getElementById('ray-length');
+    if (!slider || !state.photo) return;
+    const { min, max } = rayLengthLimits();
+    slider.min = String(min);
+    slider.max = String(max);
+    slider.step = '1';
+    slider.value = String(state.fan.radius);
+    document.getElementById('ray-length-val').textContent = String(Math.round(state.fan.radius));
+  }
+
   function fanHandlePoints() {
     const center = photoToScreen(state.fan.x, state.fan.y);
     const move = { x: center.x + 70, y: center.y };
-    const dir = headingDir(0, state.fan.rot);
-    const tip = photoToScreen(
-      state.fan.x + dir.x * state.fan.radius * 0.82,
-      state.fan.y + dir.y * state.fan.radius * 0.82,
-    );
-    return { center, move, rotate: tip };
+    return { center, move };
   }
 
   function hitFanMoveHandle(sx, sy) {
     const { move } = fanHandlePoints();
     return Math.hypot(sx - move.x, sy - move.y) <= 18;
-  }
-
-  function hitFanRotateHandle(sx, sy) {
-    const { rotate } = fanHandlePoints();
-    return Math.hypot(sx - rotate.x, sy - rotate.y) <= 18;
   }
 
   function nudgeFan(dx, dy) {
@@ -1093,18 +1177,6 @@
     state.fan.x = next.x;
     state.fan.y = next.y;
     draw();
-  }
-
-  function setFanRotationFromPointer(sx, sy) {
-    const center = photoToScreen(state.fan.x, state.fan.y);
-    const dx = sx - center.x;
-    const dy = sy - center.y;
-    const heading = (Math.atan2(-dy, -dx) * 180) / Math.PI;
-    if (state.lock) {
-      const delta = heading - state.fan.rot;
-      rotateAroundFan(delta);
-    }
-    state.fan.rot = wrap360(heading);
   }
 
   function canvasPoint(event) {
@@ -1159,11 +1231,6 @@
       gesture = { type: 'length', id: endHit.line.id, side: endHit.side };
       syncUi();
       draw();
-      return;
-    }
-    if (hitFanRotateHandle(p.x, p.y)) {
-      pushHistory();
-      gesture = { type: 'fan-rotate' };
       return;
     }
     if (hitFanMoveHandle(p.x, p.y) || hitFanCenter(p.x, p.y)) {
@@ -1248,12 +1315,6 @@
       const now = screenToPhoto(p.x, p.y);
       state.fan.x = gesture.origX + (now.x - gesture.startPhoto.x);
       state.fan.y = gesture.origY + (now.y - gesture.startPhoto.y);
-      draw();
-      return;
-    }
-    if (gesture.type === 'fan-rotate') {
-      setFanRotationFromPointer(p.x, p.y);
-      syncUi();
       draw();
       return;
     }
@@ -1469,6 +1530,18 @@
     document.getElementById('btn-grid').addEventListener('click', () => openPanel('grid'));
     document.getElementById('btn-labels').addEventListener('click', () => openPanel('labels'));
     document.getElementById('btn-opacity').addEventListener('click', () => openPanel('opacity'));
+    document.getElementById('btn-rays').addEventListener('click', () => {
+      syncRayControls();
+      openPanel('rays');
+    });
+    document.getElementById('ray-length').addEventListener('pointerdown', () => pushHistory());
+    document.getElementById('ray-length').addEventListener('input', () => {
+      setRayLength(Number(document.getElementById('ray-length').value), false);
+    });
+    for (const btn of document.querySelectorAll('[data-ray]')) {
+      btn.addEventListener('click', () => setRayLength(state.fan.radius + Number(btn.dataset.ray), true));
+    }
+    document.getElementById('btn-ray-full').addEventListener('click', () => setRayLength(fullRayLength(), true));
     els.lock.addEventListener('click', () => {
       if (!state.photo) return;
       pushHistory();
@@ -1604,6 +1677,17 @@
     for (const id of ['line-heading', 'line-color', 'line-hidden', 'line-label']) {
       document.getElementById(id).addEventListener('change', () => applyLineField(true));
     }
+    document.getElementById('line-thickness').addEventListener('pointerdown', () => pushHistory());
+    document.getElementById('line-thickness').addEventListener('input', () => {
+      setSelectedLineWidth(Number(document.getElementById('line-thickness').value), false);
+    });
+    for (const btn of document.querySelectorAll('[data-thick]')) {
+      btn.addEventListener('click', () => {
+        const line = selectedLine();
+        if (!line) return;
+        setSelectedLineWidth(lineWidthOf(line) + Number(btn.dataset.thick), true);
+      });
+    }
     document.getElementById('btn-line-lock').addEventListener('click', () => {
       const line = selectedLine();
       if (!line) return;
@@ -1713,8 +1797,9 @@
         labelsOn: state.labelsOn,
         grid: clone(state.grid),
         scale: clone(state.scale),
-        lock: state.lock,
-        overlay: state.overlay,
+      lock: state.lock,
+      lastLineWidth: state.lastLineWidth,
+      overlay: state.overlay,
         lastFanMode: state.lastFanMode,
         history: history.length,
         moveFanMode,
