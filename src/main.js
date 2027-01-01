@@ -251,6 +251,10 @@ const els = {
   rotatePop: document.getElementById('rotate-pop'),
   rotateVal: document.getElementById('rotate-val'),
   kml: document.getElementById('btn-kml'),
+  save: document.getElementById('btn-save'),
+  load: document.getElementById('btn-load'),
+  setupFile: document.getElementById('setup-file'),
+  setupError: document.getElementById('setup-error'),
   copy: document.getElementById('btn-copy'),
   share: document.getElementById('btn-share'),
   globe: document.getElementById('btn-globe'),
@@ -1024,6 +1028,185 @@ function currentKml() {
   });
 }
 
+const SETUP_FORMAT = 'fan-map-setup';
+const SETUP_VERSION = 1;
+
+function setupFileName(date = new Date()) {
+  const pad = (n) => String(n).padStart(2, '0');
+  return `fan-map-${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}-${pad(date.getHours())}${pad(date.getMinutes())}.json`;
+}
+
+function downloadAttributeSupported() {
+  const anchor = document.createElement('a');
+  if (!('download' in anchor)) return false;
+  const ua = navigator.userAgent || '';
+  const iOS = /iP(hone|ad|od)/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  return !iOS;
+}
+
+function downloadBlob(blob, name) {
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = name;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  URL.revokeObjectURL(url);
+}
+
+function showSetupError(message) {
+  els.setupError.hidden = false;
+  els.setupError.textContent = message;
+}
+
+function clearSetupError() {
+  els.setupError.hidden = true;
+  els.setupError.textContent = '';
+}
+
+function currentSetup() {
+  const center = map.getCenter();
+  return {
+    format: SETUP_FORMAT,
+    version: SETUP_VERSION,
+    savedAt: new Date().toISOString(),
+    fan: { lat: state.lat, lon: state.lon },
+    view: { lat: center.lat, lon: center.lng, zoom: map.getZoom() },
+    fanMode: state.fanMode,
+    rotation: rotationOffset(),
+    length: state.length,
+    width: state.lineWidth,
+    layer: state.layer,
+    globe: Boolean(state.globe),
+    droppedLines: droppedLines.map((line) => ({
+      id: line.id,
+      lat: line.lat,
+      lon: line.lon,
+      heading: line.heading,
+      lengthMiles: line.lengthMiles,
+      width: line.width,
+      color: line.color,
+      label: line.label,
+      hidden: Boolean(line.hidden),
+      locked: Boolean(line.locked),
+    })),
+  };
+}
+
+function saveSetup() {
+  clearSetupError();
+  const name = setupFileName();
+  const blob = new Blob([JSON.stringify(currentSetup(), null, 2)], { type: 'application/json' });
+  const file = new File([blob], name, { type: 'application/json' });
+  const canShareFile = Boolean(navigator.share && navigator.canShare && navigator.canShare({ files: [file] }));
+  if (!downloadAttributeSupported() && canShareFile) {
+    navigator.share({ files: [file], title: name }).catch(() => downloadBlob(blob, name));
+    return;
+  }
+  downloadBlob(blob, name);
+  toast('Setup saved');
+}
+
+function finiteNumber(value, label) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) throw new Error(`That setup file has an invalid ${label}.`);
+  return n;
+}
+
+function parseSetupFile(text) {
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw new Error('That file is not valid JSON.');
+  }
+  if (!parsed || parsed.format !== SETUP_FORMAT || parsed.version !== SETUP_VERSION) {
+    throw new Error('That file is not a Fan Map setup file.');
+  }
+  const fanLat = finiteNumber(parsed.fan?.lat, 'fan latitude');
+  const fanLon = finiteNumber(parsed.fan?.lon, 'fan longitude');
+  const viewLat = finiteNumber(parsed.view?.lat, 'map latitude');
+  const viewLon = finiteNumber(parsed.view?.lon, 'map longitude');
+  const zoom = finiteNumber(parsed.view?.zoom, 'map zoom');
+  if (Math.abs(fanLat) > 90 || Math.abs(viewLat) > 90 || Math.abs(fanLon) > 180 || Math.abs(viewLon) > 180) {
+    throw new Error('That setup file has a coordinate outside the map.');
+  }
+  const mode = normalizeFanMode(parsed.fanMode);
+  if (!mode) throw new Error('That setup file has an unknown fan mode.');
+  if (!Array.isArray(parsed.droppedLines)) throw new Error('That setup file is missing its dropped lines.');
+  const lines = parsed.droppedLines.map((item, index) => {
+    const lat = finiteNumber(item?.lat, 'dropped line latitude');
+    const lon = finiteNumber(item?.lon, 'dropped line longitude');
+    if (Math.abs(lat) > 90 || Math.abs(lon) > 180) {
+      throw new Error('That setup file has a dropped line outside the map.');
+    }
+    return {
+      id: String(item.id || `drop-${index + 1}`),
+      lat,
+      lon,
+      heading: wrapHeading(finiteNumber(item.heading, 'dropped line heading')),
+      lengthMiles: clampDropLength(finiteNumber(item.lengthMiles, 'dropped line length')),
+      width: clampDropWidth(finiteNumber(item.width, 'dropped line thickness')),
+      color: typeof item.color === 'string' && item.color ? item.color : DROP_COLORS[0],
+      label: String(item.label || '').slice(0, 40),
+      hidden: Boolean(item.hidden),
+      locked: Boolean(item.locked),
+    };
+  });
+  return {
+    fanLat,
+    fanLon,
+    viewLat,
+    viewLon,
+    zoom: clamp(zoom, 2, 18),
+    fanMode: mode,
+    rotation: snapOffset(parsed.rotation),
+    length: clampLength(parsed.length),
+    width: snapLineWidth(parsed.width),
+    layer: parsed.layer === 'ocean' ? 'ocean' : 'imagery',
+    globe: Boolean(parsed.globe),
+    lines,
+  };
+}
+
+function applySetup(setup) {
+  state.lat = setup.fanLat;
+  state.lon = setup.fanLon;
+  state.fanMode = setup.fanMode;
+  state.freeOffset = setup.rotation;
+  state.length = setup.length;
+  state.lineWidth = setup.width;
+  state.globe = setup.globe;
+  droppedLines = setup.lines;
+  selectedDropId = null;
+  setLayer(setup.layer);
+  applyProjection();
+  applyLineWidths();
+  syncControls();
+  updateFan();
+  renderDroppedLines();
+  map.jumpTo({ center: [setup.viewLon, setup.viewLat], zoom: setup.zoom });
+  saveState();
+  saveDroppedLines();
+  closeDropPanels();
+}
+
+async function loadSetupFile(file) {
+  if (!file) return;
+  try {
+    const text = await file.text();
+    const setup = parseSetupFile(text);
+    applySetup(setup);
+    clearSetupError();
+    toast('Setup loaded');
+  } catch (error) {
+    showSetupError(error.message || 'That setup file could not be read.');
+  } finally {
+    els.setupFile.value = '';
+  }
+}
+
 function downloadKml() {
   const blob = new Blob([currentKml()], { type: 'application/xml' });
   const url = URL.createObjectURL(blob);
@@ -1093,6 +1276,9 @@ function bindUi() {
     saveState();
   });
   els.kml.addEventListener('click', downloadKml);
+  els.save.addEventListener('click', saveSetup);
+  els.load.addEventListener('click', () => els.setupFile.click());
+  els.setupFile.addEventListener('change', () => loadSetupFile(els.setupFile.files && els.setupFile.files[0]));
   els.copy.addEventListener('click', async () => {
     const ok = await copyText(currentKml());
     toast(ok ? 'KML copied' : 'Could not copy KML');
@@ -1279,6 +1465,9 @@ map.on('resize', () => {
 window.__fanMapApp = {
   getDroppedLines() {
     return droppedLines.map((line) => ({ ...line }));
+  },
+  getSetup() {
+    return currentSetup();
   },
   current140Bearing,
   rayBearing,

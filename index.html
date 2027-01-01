@@ -37,10 +37,13 @@
         <button type="button" id="btn-snap" class="btn">Snap back to line</button>
         <button type="button" id="btn-fan-mode" class="btn">Fan: Up</button>
         <button type="button" id="btn-kml" class="btn">Download KML</button>
+        <button type="button" id="btn-save" class="btn">Save</button>
+        <button type="button" id="btn-load" class="btn">Load</button>
         <button type="button" id="btn-copy" class="btn">Copy KML</button>
         <button type="button" id="btn-share" class="btn">Share</button>
         <button type="button" id="btn-globe" class="btn">Globe view</button>
       </div>
+      <div id="setup-error" hidden role="alert"></div>
     </header>
 
     <div id="handle" role="slider" aria-label="Fan center" tabindex="0"></div>
@@ -122,6 +125,7 @@
       <div id="attrib"></div>
     </footer>
 
+    <input id="setup-file" type="file" hidden />
     <div id="toast" role="status" aria-live="polite"></div>
     <script type="module" src="/src/main.js"></script>
   </body>
