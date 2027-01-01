@@ -258,6 +258,8 @@ const els = {
   copy: document.getElementById('btn-copy'),
   share: document.getElementById('btn-share'),
   globe: document.getElementById('btn-globe'),
+  more: document.getElementById('btn-more'),
+  moreMenu: document.getElementById('more-menu'),
   zoomIn: document.getElementById('btn-zoom-in'),
   zoomOut: document.getElementById('btn-zoom-out'),
   length: document.getElementById('length'),
@@ -598,6 +600,7 @@ function closeDropPanels() {
 
 function openDropPanel() {
   setOpenSlider(null);
+  setMoreMenu(false);
   selectedDropId = null;
   els.linePanel.hidden = true;
   els.dropPanel.hidden = false;
@@ -951,21 +954,28 @@ function setOpenSlider(name) {
 }
 
 function toggleSlider(name) {
+  setMoreMenu(false);
   setOpenSlider(openSlider === name ? null : name);
 }
 
 function syncControls() {
-  els.fanMode.textContent = `Fan: ${fanModeLabel()}`;
+  els.fanMode.textContent = fanModeLabel();
   els.length.value = String(lengthToSlider(state.length));
   els.length.setAttribute('aria-valuenow', String(Math.round(state.length)));
   els.lengthVal.textContent = String(Math.round(state.length));
-  els.lengthBtn.textContent = `Length ${Math.round(state.length)} mi`;
+  els.lengthBtn.textContent = 'Len';
   els.lineWidth.value = String(state.lineWidth);
   els.lineWidthVal.textContent = String(state.lineWidth);
-  els.widthBtn.textContent = `Width ${state.lineWidth} px`;
+  els.widthBtn.textContent = 'Width';
   els.globe.classList.toggle('on', state.globe);
-  els.globe.textContent = state.globe ? 'Flat map' : 'Globe view';
+  els.globe.textContent = state.globe ? 'Flat' : 'Globe';
   els.rotateVal.textContent = rotationOffset().toFixed(2);
+}
+
+function setMoreMenu(open) {
+  els.moreMenu.hidden = !open;
+  els.more.setAttribute('aria-expanded', open ? 'true' : 'false');
+  els.more.classList.toggle('on', open);
 }
 
 function setRotationOffset(next) {
@@ -1299,10 +1309,12 @@ function bindUi() {
     syncControls();
     saveState();
   });
+  els.more.addEventListener('click', () => setMoreMenu(els.moreMenu.hidden));
+  els.moreMenu.addEventListener('click', () => setMoreMenu(false));
+  els.moreMenu.addEventListener('pointerdown', (e) => e.stopPropagation());
   els.lineWidth.addEventListener('input', () => {
     state.lineWidth = snapLineWidth(els.lineWidth.value);
     els.lineWidthVal.textContent = String(state.lineWidth);
-    els.widthBtn.textContent = `Width ${state.lineWidth} px`;
     applyLineWidths();
   });
   els.lineWidth.addEventListener('change', saveState);
@@ -1312,7 +1324,6 @@ function bindUi() {
     state.length = sliderToLength(els.length.value);
     els.length.setAttribute('aria-valuenow', String(state.length));
     els.lengthVal.textContent = String(state.length);
-    els.lengthBtn.textContent = `Length ${state.length} mi`;
     updateFan();
   });
   els.length.addEventListener('change', saveState);
@@ -1396,6 +1407,7 @@ function bindUi() {
   els.linePanel.addEventListener('pointerdown', (e) => e.stopPropagation());
   map.getCanvas().addEventListener('pointerdown', (event) => {
     setOpenSlider(null);
+    setMoreMenu(false);
     dropMapMoved = false;
     onDropPointerDown(event);
   });

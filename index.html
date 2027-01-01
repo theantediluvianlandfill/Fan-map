@@ -25,23 +25,23 @@
     <div id="map"></div>
 
     <header id="topbar">
-      <div class="brand-row">
-        <div class="brand">Fan Map</div>
+      <div class="btn-row" id="controls">
+        <button type="button" id="btn-layer" class="btn" aria-label="Ocean or imagery">Ocean</button>
+        <button type="button" id="btn-snap" class="btn" aria-label="Snap back to line">Snap</button>
+        <button type="button" id="btn-fan-mode" class="btn" aria-label="Fan mode">Up</button>
+        <button type="button" id="btn-globe" class="btn" aria-label="Globe view">Globe</button>
+        <button type="button" id="btn-more" class="btn" aria-expanded="false" aria-controls="more-menu" aria-label="More actions">☰</button>
         <div id="zoom-controls">
           <button type="button" id="btn-zoom-in" class="zoom-btn" aria-label="Zoom in">+</button>
           <button type="button" id="btn-zoom-out" class="zoom-btn" aria-label="Zoom out">−</button>
         </div>
       </div>
-      <div class="btn-row" id="controls">
-        <button type="button" id="btn-layer" class="btn">Ocean</button>
-        <button type="button" id="btn-snap" class="btn">Snap back to line</button>
-        <button type="button" id="btn-fan-mode" class="btn">Fan: Up</button>
+      <div id="more-menu" hidden>
         <button type="button" id="btn-kml" class="btn">Download KML</button>
         <button type="button" id="btn-save" class="btn">Save</button>
         <button type="button" id="btn-load" class="btn">Load</button>
         <button type="button" id="btn-copy" class="btn">Copy KML</button>
         <button type="button" id="btn-share" class="btn">Share</button>
-        <button type="button" id="btn-globe" class="btn">Globe view</button>
       </div>
       <div id="setup-error" hidden role="alert"></div>
     </header>
@@ -111,19 +111,20 @@
         </div>
       </div>
       <div id="slider-buttons">
-        <button type="button" id="btn-length" class="btn chip" aria-expanded="false" aria-controls="length-pop">Length 250 mi</button>
-        <button type="button" id="btn-width" class="btn chip" aria-expanded="false" aria-controls="width-pop">Width 1 px</button>
-        <button type="button" id="btn-rotate" class="btn chip" aria-expanded="false" aria-controls="rotate-pop">Rotate</button>
+        <button type="button" id="btn-length" class="btn chip" aria-expanded="false" aria-controls="length-pop" aria-label="Length">Len</button>
+        <button type="button" id="btn-width" class="btn chip" aria-expanded="false" aria-controls="width-pop" aria-label="Width">Width</button>
+        <button type="button" id="btn-rotate" class="btn chip" aria-expanded="false" aria-controls="rotate-pop" aria-label="Rotate">Rot</button>
         <button type="button" id="btn-en-reset" class="btn chip">EN Reset</button>
-        <button type="button" id="btn-drop" class="btn chip" aria-expanded="false" aria-controls="drop-panel">Drop Line</button>
+        <button type="button" id="btn-drop" class="btn chip" aria-expanded="false" aria-controls="drop-panel" aria-label="Drop Line">Drop</button>
       </div>
-      <div id="readout">
-        <div id="readout-center">40.62833, -28.05372</div>
-        <div id="readout-bearing">130 ray 53.64°</div>
-        <div id="readout-dist">0.00 mi from line</div>
-      </div>
-      <div id="attrib"></div>
     </footer>
+
+    <div id="readout">
+      <span id="readout-center">40.62833, -28.05372</span>
+      <span id="readout-bearing">130 ray 53.64°</span>
+      <span id="readout-dist">0.00 mi from line</span>
+    </div>
+    <div id="attrib"></div>
 
     <input id="setup-file" type="file" hidden />
     <div id="toast" role="status" aria-live="polite"></div>
