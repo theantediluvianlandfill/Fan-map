@@ -9,25 +9,31 @@ import {
   POINT_B,
   RAY_LABELS_FULL,
   abBearingTowardB,
+  buildDroppedLineGeoJSON,
   buildFanGeoJSON,
   buildReferenceGeoJSON,
-  buildTraceGeoJSON,
   destination,
-  greatCircleMidpoint,
+  distanceMiles,
+  droppedLineEnds,
   distanceToABMiles,
   locked140Bearing,
   milesToKm,
+  rayBearing,
   rayLabelsForMode,
   wrapBearing,
 } from './geo.js';
 import { buildKml } from './kml.js';
 
 const STORAGE_KEY = 'fan-map-state-v3';
-const TRACE_KEY = 'fan-map-traces-v1';
+const DROP_KEY = 'fan-map-dropped-lines-v1';
 const LENGTH_MIN = 25;
 const LENGTH_MAX = 2000;
 const LENGTH_SLIDER_MAX = 10000;
-const TRACE_COLOR = '#ff4fd8';
+const DROP_COLORS = ['#ff4fd8', '#ffe14a', '#4fd2ff', '#7CFF6B', '#ffffff', '#ff7a3d'];
+const DROP_WIDTH_MIN = 0.5;
+const DROP_WIDTH_MAX = 12;
+const DROP_LENGTH_MIN = 0.2;
+const DROP_LENGTH_MAX = 4000;
 const PREVIOUS_STORAGE_KEYS = ['fan-map-state-v2', 'fan-map-state-v1'];
 const FAN_MODES = ['up', 'down', '360'];
 const IMAGERY_ATTR =
@@ -225,24 +231,23 @@ const els = {
   rotM001: document.getElementById('btn-rot-m001'),
   rotP001: document.getElementById('btn-rot-p001'),
   enReset: document.getElementById('btn-en-reset'),
-  traceBtn: document.getElementById('btn-trace'),
-  traceOptionsBtn: document.getElementById('btn-trace-options'),
-  tracePop: document.getElementById('trace-pop'),
-  traceUndo: document.getElementById('btn-trace-undo'),
-  traceClear: document.getElementById('btn-trace-clear'),
-  traceSaveFile: document.getElementById('btn-trace-save-file'),
-  traceLoadFile: document.getElementById('btn-trace-load-file'),
-  traceFile: document.getElementById('trace-file'),
-  traceLoadDialog: document.getElementById('trace-load-dialog'),
-  traceLoadMessage: document.getElementById('trace-load-message'),
-  traceReplace: document.getElementById('btn-trace-replace'),
-  traceAdd: document.getElementById('btn-trace-add'),
-  traceLoadCancel: document.getElementById('btn-trace-load-cancel'),
-  traceDialog: document.getElementById('trace-dialog'),
-  traceLabel: document.getElementById('trace-label'),
-  traceSave: document.getElementById('btn-trace-save'),
-  traceCancel: document.getElementById('btn-trace-cancel'),
-  traceDelete: document.getElementById('btn-trace-delete'),
+  dropBtn: document.getElementById('btn-drop'),
+  dropPanel: document.getElementById('drop-panel'),
+  dropClose: document.getElementById('btn-drop-close'),
+  headingGrid: document.getElementById('heading-grid'),
+  customHeading: document.getElementById('custom-heading'),
+  customHeadingBtn: document.getElementById('btn-custom-heading'),
+  linePanel: document.getElementById('line-panel'),
+  lineClose: document.getElementById('btn-line-close'),
+  lineHint: document.getElementById('line-hint'),
+  lineLock: document.getElementById('btn-line-lock'),
+  lineDelete: document.getElementById('btn-line-delete'),
+  lineHeadingReadout: document.getElementById('line-heading-readout'),
+  lineLengthReadout: document.getElementById('line-length-readout'),
+  lineThickness: document.getElementById('line-thickness'),
+  lineColor: document.getElementById('line-color'),
+  lineHidden: document.getElementById('line-hidden'),
+  lineLabel: document.getElementById('line-label'),
   rotatePop: document.getElementById('rotate-pop'),
   rotateVal: document.getElementById('rotate-val'),
   kml: document.getElementById('btn-kml'),
@@ -353,33 +358,54 @@ if (import.meta.env.DEV) window.__fanMap = map;
 const labelMarkers = new Map();
 const endMarkers = [];
 
-let traceOn = false;
-let traces = loadTraces();
-let pendingStart = null;
-let pendingSegment = null;
-let editingTraceId = null;
-let traceOptionsOpen = false;
-const traceMarkers = [];
+let droppedLines = loadDroppedLines();
+let selectedDropId = null;
+let lastDropWidth = 3;
+const dropMarkers = [];
+let dropKnobMarker = null;
+let dropTetherEl = null;
+const dropPointers = new Map();
+let dropGesture = null;
+let dropMapMoved = false;
 
-function loadTraces() {
+function clampDropWidth(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return 3;
+  return clamp(Math.round(n * 2) / 2, DROP_WIDTH_MIN, DROP_WIDTH_MAX);
+}
+
+function clampDropLength(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return 40;
+  return clamp(n, DROP_LENGTH_MIN, DROP_LENGTH_MAX);
+}
+
+function wrapHeading(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return 0;
+  return ((n % 360) + 360) % 360;
+}
+
+function loadDroppedLines() {
   try {
-    const parsed = JSON.parse(localStorage.getItem(TRACE_KEY) || '[]');
+    const parsed = JSON.parse(localStorage.getItem(DROP_KEY) || '[]');
     if (!Array.isArray(parsed)) return [];
     return parsed
       .map((item, index) => {
-        const start = item?.start;
-        const end = item?.end;
-        if (!start || !end) return null;
-        const lat1 = Number(start.lat);
-        const lon1 = Number(start.lon);
-        const lat2 = Number(end.lat);
-        const lon2 = Number(end.lon);
-        if (![lat1, lon1, lat2, lon2].every(Number.isFinite)) return null;
+        const lat = Number(item?.lat);
+        const lon = Number(item?.lon);
+        if (![lat, lon].every(Number.isFinite)) return null;
         return {
-          id: String(item.id || `trace-${index + 1}`),
-          start: { lat: lat1, lon: lon1 },
-          end: { lat: lat2, lon: lon2 },
+          id: String(item.id || `drop-${index + 1}`),
+          lat,
+          lon,
+          heading: wrapHeading(item.heading),
+          lengthMiles: clampDropLength(item.lengthMiles),
+          color: typeof item.color === 'string' ? item.color : DROP_COLORS[0],
+          width: clampDropWidth(item.width),
           label: String(item.label || '').slice(0, 40),
+          hidden: Boolean(item.hidden),
+          locked: item.locked !== false,
         };
       })
       .filter(Boolean);
@@ -388,298 +414,386 @@ function loadTraces() {
   }
 }
 
-function saveTraces() {
-  localStorage.setItem(TRACE_KEY, JSON.stringify(traces));
+function saveDroppedLines() {
+  localStorage.setItem(DROP_KEY, JSON.stringify(droppedLines));
 }
 
-function clearTraceMarkers() {
-  while (traceMarkers.length) traceMarkers.pop().remove();
+function selectedDropLine() {
+  return droppedLines.find((line) => line.id === selectedDropId) || null;
 }
 
-function addTraceMarker(lngLat, element) {
-  const marker = new maplibregl.Marker({ element, anchor: 'center' }).setLngLat(lngLat).addTo(map);
-  traceMarkers.push(marker);
-  return marker;
+function selectedUnlockedDrop() {
+  const line = selectedDropLine();
+  return line && !line.locked ? line : null;
 }
 
-function renderTraces() {
-  const drawn = pendingSegment
-    ? [...traces, { id: 'pending', start: pendingSegment.start, end: pendingSegment.end }]
-    : traces;
-  if (map.getSource('traces')) map.getSource('traces').setData(buildTraceGeoJSON(drawn));
-  clearTraceMarkers();
-  for (const trace of traces) {
-    for (const point of [trace.start, trace.end]) {
-      const pin = document.createElement('div');
-      pin.className = 'trace-pin';
-      addTraceMarker([point.lon, point.lat], pin);
-    }
-    const mid = greatCircleMidpoint(trace.start, trace.end);
-    const label = document.createElement('button');
-    label.type = 'button';
-    label.className = 'trace-label';
-    label.textContent = trace.label || 'Trace';
-    label.addEventListener('click', (event) => {
+function defaultDropLengthMiles() {
+  const center = map.getCenter();
+  const projected = map.project(center);
+  const left = map.unproject([projected.x - 90, projected.y]);
+  const right = map.unproject([projected.x + 90, projected.y]);
+  const span = distanceMiles(
+    { lat: left.lat, lon: left.lng },
+    { lat: right.lat, lon: right.lng },
+  );
+  return clampDropLength(span || 40);
+}
+
+function dropLineLabel(line) {
+  if (line.label) return line.label;
+  const heading = Number(line.heading.toFixed(line.heading % 1 ? 1 : 0));
+  return `${heading}° · ${line.lengthMiles.toFixed(1)} mi`;
+}
+
+function clearDropMarkers() {
+  while (dropMarkers.length) dropMarkers.pop().remove();
+  if (dropKnobMarker) {
+    dropKnobMarker.remove();
+    dropKnobMarker = null;
+  }
+  if (dropTetherEl) {
+    dropTetherEl.remove();
+    dropTetherEl = null;
+  }
+}
+
+function lineScreenDirection(line) {
+  const ends = droppedLineEnds({ lat: line.lat, lon: line.lon }, line.heading, line.lengthMiles, current140Bearing());
+  const a = map.project([ends.a.lon, ends.a.lat]);
+  const b = map.project([ends.b.lon, ends.b.lat]);
+  const dx = a.x - b.x;
+  const dy = a.y - b.y;
+  const len = Math.hypot(dx, dy) || 1;
+  return { x: dx / len, y: dy / len };
+}
+
+function dropKnobScreen(line) {
+  const center = map.project([line.lon, line.lat]);
+  const dir = lineScreenDirection(line);
+  return {
+    center,
+    knob: { x: center.x - dir.y * 72, y: center.y + dir.x * 72 },
+  };
+}
+
+function placeDropKnob() {
+  const line = selectedUnlockedDrop();
+  if (!line || line.hidden || !dropKnobMarker || !dropTetherEl) return;
+  const { center, knob } = dropKnobScreen(line);
+  const lngLat = map.unproject([knob.x, knob.y]);
+  dropKnobMarker.setLngLat(lngLat);
+  const dx = knob.x - center.x;
+  const dy = knob.y - center.y;
+  const length = Math.hypot(dx, dy);
+  const angle = (Math.atan2(dy, dx) * 180) / Math.PI;
+  dropTetherEl.style.width = `${length}px`;
+  dropTetherEl.style.left = `${center.x}px`;
+  dropTetherEl.style.top = `${center.y}px`;
+  dropTetherEl.style.transform = `rotate(${angle}deg)`;
+}
+
+function refreshDroppedGeometry() {
+  if (map.getSource('dropped')) {
+    map.getSource('dropped').setData(buildDroppedLineGeoJSON(droppedLines, current140Bearing()));
+  }
+  placeDropKnob();
+  const line = selectedDropLine();
+  if (line) {
+    els.lineLengthReadout.textContent = `Length: ${line.lengthMiles.toFixed(1)} mi`;
+  }
+}
+
+function renderDroppedLines() {
+  if (map.getSource('dropped')) {
+    map.getSource('dropped').setData(buildDroppedLineGeoJSON(droppedLines, current140Bearing()));
+  }
+  if (map.getLayer('drop-line')) {
+    map.setPaintProperty('drop-line', 'line-width', ['get', 'width']);
+    map.setPaintProperty('drop-halo', 'line-width', ['+', ['get', 'width'], 2]);
+  }
+  clearDropMarkers();
+  for (const line of droppedLines) {
+    if (line.hidden) continue;
+    const ends = droppedLineEnds({ lat: line.lat, lon: line.lon }, line.heading, line.lengthMiles, current140Bearing());
+    const label = document.createElement('div');
+    label.className = 'drop-label';
+    label.textContent = dropLineLabel(line);
+    label.style.color = line.color;
+    dropMarkers.push(
+      new maplibregl.Marker({ element: label, anchor: 'bottom' }).setLngLat([ends.a.lon, ends.a.lat]).addTo(map),
+    );
+  }
+  const unlocked = selectedUnlockedDrop();
+  if (unlocked && !unlocked.hidden) {
+    dropTetherEl = document.createElement('div');
+    dropTetherEl.className = 'drop-tether';
+    map.getCanvasContainer().appendChild(dropTetherEl);
+    const knob = document.createElement('div');
+    knob.className = 'drop-knob';
+    knob.setAttribute('aria-label', 'Move dropped line');
+    knob.addEventListener('pointerdown', (event) => {
       event.preventDefault();
       event.stopPropagation();
-      openTraceDialog({ editId: trace.id });
+      beginDropMove(event, unlocked);
     });
-    addTraceMarker([mid.lon, mid.lat], label);
+    knob.addEventListener('pointermove', onDropPointerMove);
+    knob.addEventListener('pointerup', onDropPointerUp);
+    knob.addEventListener('pointercancel', onDropPointerUp);
+    dropKnobMarker = new maplibregl.Marker({ element: knob, anchor: 'center' })
+      .setLngLat([unlocked.lon, unlocked.lat])
+      .addTo(map);
+    placeDropKnob();
   }
-  if (pendingStart) {
-    const pin = document.createElement('div');
-    pin.className = 'trace-pin';
-    addTraceMarker([pendingStart.lon, pendingStart.lat], pin);
-  }
-  if (pendingSegment) {
-    for (const point of [pendingSegment.start, pendingSegment.end]) {
-      const pin = document.createElement('div');
-      pin.className = 'trace-pin';
-      addTraceMarker([point.lon, point.lat], pin);
-    }
-  }
+  syncDropGestureLock();
+  syncLinePanel();
 }
 
-function placeTraceDialog() {
-  const dialog = els.traceDialog;
-  const viewport = window.visualViewport;
-  if (!viewport) {
-    dialog.style.bottom = '';
-    return;
-  }
-  const keyboard = Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop);
-  dialog.style.bottom = `${Math.round(keyboard + 12)}px`;
-}
-
-function closeTraceDialog() {
-  els.traceDialog.hidden = true;
-  pendingSegment = null;
-  editingTraceId = null;
-  els.traceDelete.hidden = true;
-  renderTraces();
-}
-
-function openTraceDialog({ editId = null, segment = null } = {}) {
-  editingTraceId = editId;
-  pendingSegment = segment;
-  const existing = editId ? traces.find((trace) => trace.id === editId) : null;
-  els.traceLabel.value = existing ? existing.label : '';
-  els.traceDelete.hidden = !existing;
-  els.traceDialog.hidden = false;
-  placeTraceDialog();
-  renderTraces();
-  els.traceLabel.focus();
-}
-
-function cancelTraceDialog() {
-  // Cancel drops an unsaved segment. An edit keeps the saved segment unchanged.
-  closeTraceDialog();
-}
-
-function saveTraceDialog() {
-  const label = els.traceLabel.value.trim().slice(0, 40);
-  if (editingTraceId) {
-    const trace = traces.find((item) => item.id === editingTraceId);
-    if (trace) trace.label = label || trace.label;
-  } else if (pendingSegment) {
-    traces.push({
-      id: `trace-${Date.now()}`,
-      start: pendingSegment.start,
-      end: pendingSegment.end,
-      label: label || 'Trace',
-    });
-  }
-  saveTraces();
-  closeTraceDialog();
-}
-
-function deleteEditingTrace() {
-  if (!editingTraceId) return;
-  traces = traces.filter((trace) => trace.id !== editingTraceId);
-  saveTraces();
-  closeTraceDialog();
-}
-
-function undoLastTrace() {
-  if (pendingSegment || !els.traceDialog.hidden) {
-    closeTraceDialog();
-    return;
-  }
-  if (pendingStart) {
-    pendingStart = null;
-    renderTraces();
-    return;
-  }
-  if (!traces.length) return;
-  traces.pop();
-  saveTraces();
-  renderTraces();
-}
-
-const TRACE_FILE_FORMAT = 'fan-map-traces';
-const TRACE_FILE_VERSION = 1;
-let pendingLoadedTraces = null;
-
-function traceFileName(date = new Date()) {
-  const pad = (n) => String(n).padStart(2, '0');
-  return `fan-map-traces-${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}-${pad(date.getHours())}${pad(date.getMinutes())}.json`;
-}
-
-function downloadAttributeSupported() {
-  const anchor = document.createElement('a');
-  if (!('download' in anchor)) return false;
-  const ua = navigator.userAgent || '';
-  const iOS = /iP(hone|ad|od)/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-  return !iOS;
-}
-
-function downloadBlob(blob, name) {
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = name;
-  document.body.appendChild(anchor);
-  anchor.click();
-  anchor.remove();
-  URL.revokeObjectURL(url);
-}
-
-function saveTracesFile() {
-  const payload = {
-    format: TRACE_FILE_FORMAT,
-    version: TRACE_FILE_VERSION,
-    savedAt: new Date().toISOString(),
-    traces: traces.map((trace, order) => ({
-      id: trace.id,
-      order,
-      start: { lat: trace.start.lat, lon: trace.start.lon },
-      end: { lat: trace.end.lat, lon: trace.end.lon },
-      label: trace.label,
-    })),
-  };
-  const name = traceFileName();
-  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
-  const file = new File([blob], name, { type: 'application/json' });
-  const canShareFile = Boolean(navigator.share && navigator.canShare && navigator.canShare({ files: [file] }));
-  if (!downloadAttributeSupported() && canShareFile) {
-    navigator.share({ files: [file], title: name }).catch(() => downloadBlob(blob, name));
-    return;
-  }
-  downloadBlob(blob, name);
-}
-
-function parseTraceFile(text) {
-  let parsed;
-  try {
-    parsed = JSON.parse(text);
-  } catch {
-    throw new Error('That file is not valid JSON.');
-  }
-  if (!parsed || parsed.format !== TRACE_FILE_FORMAT || parsed.version !== TRACE_FILE_VERSION || !Array.isArray(parsed.traces)) {
-    throw new Error('That file is not a Fan Map traces file.');
-  }
-  return parsed.traces.map((item, index) => {
-    const start = item?.start;
-    const end = item?.end;
-    const lat1 = Number(start?.lat);
-    const lon1 = Number(start?.lon);
-    const lat2 = Number(end?.lat);
-    const lon2 = Number(end?.lon);
-    if (![lat1, lon1, lat2, lon2].every(Number.isFinite)) {
-      throw new Error('That traces file has a segment with missing coordinates.');
-    }
-    if (Math.abs(lat1) > 90 || Math.abs(lat2) > 90 || Math.abs(lon1) > 180 || Math.abs(lon2) > 180) {
-      throw new Error('That traces file has a coordinate outside the map.');
-    }
-    return {
-      id: String(item.id || `trace-${index + 1}`),
-      order: Number.isFinite(Number(item.order)) ? Number(item.order) : index,
-      start: { lat: lat1, lon: lon1 },
-      end: { lat: lat2, lon: lon2 },
-      label: String(item.label || '').slice(0, 40),
-    };
-  }).sort((a, b) => a.order - b.order).map(({ order, ...trace }) => trace);
-}
-
-function closeTraceLoadDialog() {
-  pendingLoadedTraces = null;
-  els.traceLoadDialog.hidden = true;
-}
-
-function openTraceLoadDialog(loaded) {
-  pendingLoadedTraces = loaded;
-  els.traceLoadMessage.textContent = `Load ${loaded.length} trace${loaded.length === 1 ? '' : 's'}?`;
-  els.traceLoadDialog.hidden = false;
-}
-
-function applyLoadedTraces(mode) {
-  if (!pendingLoadedTraces) return;
-  const loaded = pendingLoadedTraces.map((trace) => ({
-    id: trace.id,
-    start: { lat: trace.start.lat, lon: trace.start.lon },
-    end: { lat: trace.end.lat, lon: trace.end.lon },
-    label: trace.label,
-  }));
-  if (mode === 'replace') {
-    traces = loaded;
+function syncDropGestureLock() {
+  const unlocked = Boolean(selectedUnlockedDrop());
+  if (unlocked) {
+    map.dragPan.disable();
+    map.scrollZoom.disable();
+    map.touchZoomRotate.disable();
+    map.doubleClickZoom.disable();
+    map.boxZoom.disable();
   } else {
-    const used = new Set(traces.map((trace) => trace.id));
-    for (const trace of loaded) {
-      let id = trace.id;
-      if (used.has(id)) id = `${id}-added-${Date.now()}-${used.size}`;
-      used.add(id);
-      traces.push({ ...trace, id });
-    }
+    map.dragPan.enable();
+    map.scrollZoom.enable();
+    map.touchZoomRotate.enable();
+    map.doubleClickZoom.enable();
+    map.boxZoom.enable();
   }
-  saveTraces();
-  closeTraceLoadDialog();
-  renderTraces();
 }
 
-async function loadTracesFile(file) {
-  if (!file) return;
+function syncLinePanel() {
+  const line = selectedDropLine();
+  els.linePanel.hidden = !line;
+  if (!line) return;
+  els.lineLock.textContent = line.locked ? 'Unlock' : 'Lock';
+  els.lineHint.textContent = line.locked
+    ? 'Locked. Unlock to change length or position.'
+    : 'Pinch or scroll to set length. Drag anywhere to move. Lock when done.';
+  const headingText = Number(line.heading.toFixed(line.heading % 1 ? 1 : 0));
+  els.lineHeadingReadout.textContent = `Heading ${headingText}°`;
+  els.lineLengthReadout.textContent = `Length: ${line.lengthMiles.toFixed(1)} mi`;
+  els.lineThickness.value = String(line.width);
+  els.lineColor.value = line.color;
+  els.lineHidden.checked = line.hidden;
+  if (document.activeElement !== els.lineLabel) els.lineLabel.value = line.label || dropLineLabel(line);
+  els.lineThickness.disabled = false;
+}
+
+function closeDropPanels() {
+  els.dropPanel.hidden = true;
+  els.dropBtn.setAttribute('aria-expanded', 'false');
+  els.dropBtn.classList.remove('on');
+  selectedDropId = null;
+  els.linePanel.hidden = true;
+  renderDroppedLines();
+}
+
+function openDropPanel() {
+  setOpenSlider(null);
+  selectedDropId = null;
+  els.linePanel.hidden = true;
+  els.dropPanel.hidden = false;
+  els.dropBtn.setAttribute('aria-expanded', 'true');
+  els.dropBtn.classList.add('on');
+  renderDroppedLines();
+}
+
+function selectDropLine(id) {
+  selectedDropId = id;
+  els.dropPanel.hidden = true;
+  els.dropBtn.setAttribute('aria-expanded', 'false');
+  els.dropBtn.classList.remove('on');
+  setOpenSlider(null);
+  renderDroppedLines();
+}
+
+function dropLineAtViewCenter(heading) {
+  const center = map.getCenter();
+  const line = {
+    id: `drop-${Date.now()}`,
+    lat: center.lat,
+    lon: center.lng,
+    heading: wrapHeading(heading),
+    lengthMiles: defaultDropLengthMiles(),
+    color: DROP_COLORS[droppedLines.length % DROP_COLORS.length],
+    width: lastDropWidth,
+    label: '',
+    hidden: false,
+    locked: false,
+  };
+  droppedLines.push(line);
+  saveDroppedLines();
+  selectDropLine(line.id);
+  toast('Pinch to set length. Drag anywhere to move. Lock when done.');
+}
+
+function moveDropByPixels(line, dx, dy) {
+  const projected = map.project([line.lon, line.lat]);
+  const next = map.unproject([projected.x + dx, projected.y + dy]);
+  line.lat = next.lat;
+  line.lon = next.lng;
+}
+
+function beginDropMove(event, line) {
+  const point = { x: event.clientX, y: event.clientY };
+  dropGesture = {
+    type: 'move',
+    id: line.id,
+    startX: point.x,
+    startY: point.y,
+    origLat: line.lat,
+    origLon: line.lon,
+    moved: false,
+  };
   try {
-    const text = await file.text();
-    const loaded = parseTraceFile(text);
-    openTraceLoadDialog(loaded);
-  } catch (error) {
-    toast(error.message || 'That traces file could not be read.');
-  } finally {
-    els.traceFile.value = '';
+    event.target.setPointerCapture(event.pointerId);
+  } catch {
+    /* ignore */
   }
 }
 
-function clearAllTraces() {
-  if (!traces.length && !pendingStart && !pendingSegment) return;
-  if (!window.confirm('Clear all traces?')) return;
-  traces = [];
-  pendingStart = null;
-  saveTraces();
-  closeTraceDialog();
+function applyDropPinch(line, distNow, startDist, startLen) {
+  const factor = distNow / (startDist || 1);
+  line.lengthMiles = clampDropLength(startLen * factor);
 }
 
-function setTraceOn(next) {
-  traceOn = next;
-  if (!traceOn) {
-    pendingStart = null;
-    traceOptionsOpen = false;
-    els.tracePop.hidden = true;
+function canvasPoint(event) {
+  const rect = map.getCanvas().getBoundingClientRect();
+  return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+}
+
+function onDropPointerDown(event) {
+  const unlocked = selectedUnlockedDrop();
+  if (!unlocked) return;
+  dropPointers.set(event.pointerId, canvasPoint(event));
+  try {
+    map.getCanvas().setPointerCapture(event.pointerId);
+  } catch {
+    /* ignore */
   }
-  syncControls();
-  renderTraces();
-}
-
-function onTraceMapClick(event) {
-  if (!traceOn || !els.traceDialog.hidden) return;
-  const point = { lat: event.lngLat.lat, lon: event.lngLat.lng };
-  if (!pendingStart) {
-    pendingStart = point;
-    renderTraces();
+  if (dropPointers.size >= 2) {
+    const pts = [...dropPointers.values()];
+    dropGesture = {
+      type: 'pinch',
+      id: unlocked.id,
+      startDist: Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y),
+      startLen: unlocked.lengthMiles,
+    };
     return;
   }
-  const segment = { start: pendingStart, end: point };
-  pendingStart = null;
-  openTraceDialog({ segment });
+  dropGesture = {
+    type: 'move',
+    id: unlocked.id,
+    startX: event.clientX,
+    startY: event.clientY,
+    origLat: unlocked.lat,
+    origLon: unlocked.lon,
+    moved: false,
+    closeOnTap: true,
+  };
+}
+
+function onDropPointerMove(event) {
+  if (!dropGesture) return;
+  if (dropPointers.has(event.pointerId)) dropPointers.set(event.pointerId, canvasPoint(event));
+  const line = droppedLines.find((item) => item.id === dropGesture.id);
+  if (!line || line.locked) return;
+  if (dropGesture.type === 'pinch' && dropPointers.size >= 2) {
+    const pts = [...dropPointers.values()];
+    applyDropPinch(line, Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y), dropGesture.startDist, dropGesture.startLen);
+    refreshDroppedGeometry();
+    return;
+  }
+  if (dropGesture.type === 'move') {
+    const dx = event.clientX - dropGesture.startX;
+    const dy = event.clientY - dropGesture.startY;
+    dropGesture.moved = dropGesture.moved || Math.hypot(dx, dy) > 4;
+    const origin = map.project([dropGesture.origLon, dropGesture.origLat]);
+    const next = map.unproject([origin.x + dx, origin.y + dy]);
+    line.lat = next.lat;
+    line.lon = next.lng;
+    refreshDroppedGeometry();
+  }
+}
+
+function onDropPointerUp(event) {
+  dropPointers.delete(event.pointerId);
+  if (dropPointers.size >= 2) return;
+  if (dropGesture && dropGesture.type === 'pinch' && dropPointers.size < 2) {
+    const line = droppedLines.find((item) => item.id === dropGesture.id);
+    if (line) saveDroppedLines();
+    dropGesture = null;
+    return;
+  }
+  if (dropGesture && dropGesture.type === 'move') {
+    if (dropGesture.moved) {
+      saveDroppedLines();
+      renderDroppedLines();
+    } else if (dropGesture.closeOnTap) closeDropPanels();
+    dropGesture = null;
+  }
+}
+
+function onDropWheel(event) {
+  const unlocked = selectedUnlockedDrop();
+  if (!unlocked) return;
+  event.preventDefault();
+  event.stopPropagation();
+  unlocked.lengthMiles = clampDropLength(unlocked.lengthMiles * (event.deltaY < 0 ? 1.06 : 1 / 1.06));
+  saveDroppedLines();
+  refreshDroppedGeometry();
+}
+
+function hitDropLine(point) {
+  if (!map.getLayer('drop-line')) return null;
+  const hits = map.queryRenderedFeatures(
+    [
+      [point.x - 10, point.y - 10],
+      [point.x + 10, point.y + 10],
+    ],
+    { layers: ['drop-line'] },
+  );
+  const id = hits[0]?.properties?.id;
+  return droppedLines.find((line) => line.id === id) || null;
+}
+
+function onDropMapClick(event) {
+  if (dropMapMoved) {
+    dropMapMoved = false;
+    return;
+  }
+  if (selectedUnlockedDrop()) return;
+  const hit = hitDropLine(event.point);
+  if (hit) {
+    selectDropLine(hit.id);
+    return;
+  }
+  if (!els.dropPanel.hidden || selectedDropId) closeDropPanels();
+}
+
+function buildHeadingGrid() {
+  els.headingGrid.innerHTML = '';
+  for (let heading = 0; heading < 360; heading += 10) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `btn${heading % 20 === 10 ? ' odd' : ''}`;
+    btn.textContent = `${heading}°`;
+    btn.addEventListener('click', () => dropLineAtViewCenter(heading));
+    els.headingGrid.appendChild(btn);
+  }
+}
+
+function setSelectedDropWidth(value) {
+  const line = selectedDropLine();
+  if (!line) return;
+  line.width = clampDropWidth(value);
+  lastDropWidth = line.width;
+  saveDroppedLines();
+  renderDroppedLines();
 }
 
 function setLayer(layer) {
@@ -699,7 +813,7 @@ function ensureFanLayers() {
   const ref = buildReferenceGeoJSON();
   map.addSource('rays', { type: 'geojson', data: fan.rays });
   map.addSource('reference', { type: 'geojson', data: ref.line });
-  map.addSource('traces', { type: 'geojson', data: buildTraceGeoJSON(traces) });
+  map.addSource('dropped', { type: 'geojson', data: buildDroppedLineGeoJSON(droppedLines, current140Bearing()) });
 
   map.addLayer({
     id: 'ray-halo',
@@ -733,23 +847,23 @@ function ensureFanLayers() {
     layout: { 'line-cap': 'round', 'line-join': 'round' },
   });
   map.addLayer({
-    id: 'trace-halo',
+    id: 'drop-halo',
     type: 'line',
-    source: 'traces',
+    source: 'dropped',
     paint: {
       'line-color': '#000000',
-      'line-width': 5,
-      'line-opacity': 0.7,
+      'line-width': ['+', ['get', 'width'], 2],
+      'line-opacity': 0.55,
     },
     layout: { 'line-cap': 'round', 'line-join': 'round' },
   });
   map.addLayer({
-    id: 'trace-line',
+    id: 'drop-line',
     type: 'line',
-    source: 'traces',
+    source: 'dropped',
     paint: {
-      'line-color': TRACE_COLOR,
-      'line-width': 3,
+      'line-color': ['get', 'color'],
+      'line-width': ['get', 'width'],
     },
     layout: { 'line-cap': 'round', 'line-join': 'round' },
   });
@@ -795,6 +909,7 @@ function updateFan() {
   }
   placeHandle();
   updateReadout();
+  renderDroppedLines();
 }
 
 function placeHandle() {
@@ -841,10 +956,6 @@ function syncControls() {
   els.length.setAttribute('aria-valuenow', String(Math.round(state.length)));
   els.lengthVal.textContent = String(Math.round(state.length));
   els.lengthBtn.textContent = `Length ${Math.round(state.length)} mi`;
-  els.traceBtn.textContent = traceOn ? 'Trace: On' : 'Trace: Off';
-  els.traceBtn.classList.toggle('on', traceOn);
-  els.traceBtn.setAttribute('aria-pressed', traceOn ? 'true' : 'false');
-  els.traceOptionsBtn.hidden = !traceOn;
   els.lineWidth.value = String(state.lineWidth);
   els.lineWidthVal.textContent = String(state.lineWidth);
   els.widthBtn.textContent = `Width ${state.lineWidth} px`;
@@ -909,7 +1020,7 @@ function currentKml() {
     bearing140: current140Bearing(),
     labels: currentRayLabels(),
     mode: state.fanMode,
-    traces,
+    droppedLines,
   });
 }
 
@@ -1025,38 +1136,93 @@ function bindUi() {
   els.rotM001.addEventListener('click', () => setRotationOffset(rotationOffset() - 0.01));
   els.rotP001.addEventListener('click', () => setRotationOffset(rotationOffset() + 0.01));
   els.enReset.addEventListener('click', () => setRotationOffset(0));
-  els.traceBtn.addEventListener('click', () => setTraceOn(!traceOn));
-  els.traceOptionsBtn.addEventListener('click', () => {
-    traceOptionsOpen = !traceOptionsOpen;
-    els.tracePop.hidden = !traceOptionsOpen;
-    setOpenSlider(null);
+  els.dropBtn.addEventListener('click', () => {
+    if (els.dropPanel.hidden) openDropPanel();
+    else closeDropPanels();
   });
-  els.traceUndo.addEventListener('click', undoLastTrace);
-  els.traceClear.addEventListener('click', clearAllTraces);
-  els.traceSaveFile.addEventListener('click', saveTracesFile);
-  els.traceLoadFile.addEventListener('click', () => els.traceFile.click());
-  els.traceFile.addEventListener('change', () => loadTracesFile(els.traceFile.files && els.traceFile.files[0]));
-  els.traceReplace.addEventListener('click', () => applyLoadedTraces('replace'));
-  els.traceAdd.addEventListener('click', () => applyLoadedTraces('add'));
-  els.traceLoadCancel.addEventListener('click', closeTraceLoadDialog);
-  els.traceLoadDialog.addEventListener('pointerdown', (event) => event.stopPropagation());
-  els.traceSave.addEventListener('click', saveTraceDialog);
-  els.traceCancel.addEventListener('click', cancelTraceDialog);
-  els.traceDelete.addEventListener('click', deleteEditingTrace);
-  els.traceLabel.addEventListener('keydown', (event) => {
-    if (event.key === 'Enter') {
-      event.preventDefault();
-      saveTraceDialog();
+  els.dropClose.addEventListener('click', closeDropPanels);
+  els.lineClose.addEventListener('click', closeDropPanels);
+  els.customHeadingBtn.addEventListener('click', () => {
+    const heading = Number(els.customHeading.value);
+    if (!Number.isFinite(heading)) {
+      toast('Type a heading');
+      return;
     }
+    dropLineAtViewCenter(heading);
   });
-  els.traceDialog.addEventListener('pointerdown', (event) => event.stopPropagation());
-  els.tracePop.addEventListener('pointerdown', (event) => event.stopPropagation());
+  els.lineLock.addEventListener('click', () => {
+    const line = selectedDropLine();
+    if (!line) return;
+    line.locked = !line.locked;
+    saveDroppedLines();
+    renderDroppedLines();
+    toast(line.locked ? 'Line locked' : 'Line unlocked');
+  });
+  els.lineDelete.addEventListener('click', () => {
+    if (!selectedDropId) return;
+    droppedLines = droppedLines.filter((line) => line.id !== selectedDropId);
+    saveDroppedLines();
+    closeDropPanels();
+  });
+  els.lineThickness.addEventListener('input', () => setSelectedDropWidth(els.lineThickness.value));
+  for (const btn of document.querySelectorAll('[data-thick]')) {
+    btn.addEventListener('click', () => {
+      const line = selectedDropLine();
+      if (!line) return;
+      setSelectedDropWidth(line.width + Number(btn.dataset.thick));
+    });
+  }
+  els.lineColor.addEventListener('input', () => {
+    const line = selectedDropLine();
+    if (!line) return;
+    line.color = els.lineColor.value;
+    saveDroppedLines();
+    renderDroppedLines();
+  });
+  els.lineHidden.addEventListener('change', () => {
+    const line = selectedDropLine();
+    if (!line) return;
+    line.hidden = els.lineHidden.checked;
+    saveDroppedLines();
+    renderDroppedLines();
+  });
+  els.lineLabel.addEventListener('change', () => {
+    const line = selectedDropLine();
+    if (!line) return;
+    line.label = els.lineLabel.value.trim().slice(0, 40);
+    saveDroppedLines();
+    renderDroppedLines();
+  });
+  for (const btn of document.querySelectorAll('[data-line-nudge]')) {
+    btn.addEventListener('click', () => {
+      const line = selectedUnlockedDrop();
+      if (!line) return;
+      const [dx, dy] = btn.dataset.lineNudge.split(',').map(Number);
+      moveDropByPixels(line, dx, dy);
+      saveDroppedLines();
+      renderDroppedLines();
+    });
+  }
   els.sliderPop.addEventListener('pointerdown', (e) => e.stopPropagation());
-  map.getCanvas().addEventListener('pointerdown', () => setOpenSlider(null));
-  map.on('dragstart', () => setOpenSlider(null));
-  map.on('click', onTraceMapClick);
-  window.visualViewport?.addEventListener('resize', placeTraceDialog);
-  window.visualViewport?.addEventListener('scroll', placeTraceDialog);
+  els.dropPanel.addEventListener('pointerdown', (e) => e.stopPropagation());
+  els.linePanel.addEventListener('pointerdown', (e) => e.stopPropagation());
+  map.getCanvas().addEventListener('pointerdown', (event) => {
+    setOpenSlider(null);
+    dropMapMoved = false;
+    onDropPointerDown(event);
+  });
+  map.getCanvas().addEventListener('pointermove', onDropPointerMove);
+  map.getCanvas().addEventListener('pointerup', onDropPointerUp);
+  map.getCanvas().addEventListener('pointercancel', onDropPointerUp);
+  map.getCanvas().addEventListener('wheel', onDropWheel, { passive: false, capture: true });
+  map.on('dragstart', () => {
+    setOpenSlider(null);
+    dropMapMoved = true;
+  });
+  map.on('movestart', () => {
+    if (!selectedUnlockedDrop()) dropMapMoved = true;
+  });
+  map.on('click', onDropMapClick);
 }
 
 function fitFanInView() {
@@ -1094,14 +1260,32 @@ map.on('load', () => {
   applyLineWidths();
   syncControls();
   updateFan();
-  renderTraces();
+  buildHeadingGrid();
+  renderDroppedLines();
   fitFanInView();
   bindHandleDrag();
   bindUi();
 });
 
-map.on('move', placeHandle);
-map.on('resize', placeHandle);
+map.on('move', () => {
+  placeHandle();
+  placeDropKnob();
+});
+map.on('resize', () => {
+  placeHandle();
+  placeDropKnob();
+});
+
+window.__fanMapApp = {
+  getDroppedLines() {
+    return droppedLines.map((line) => ({ ...line }));
+  },
+  current140Bearing,
+  rayBearing,
+  getMap() {
+    return map;
+  },
+};
 
 window.addEventListener('error', (e) => {
   console.error(e.error || e.message);

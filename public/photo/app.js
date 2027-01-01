@@ -576,6 +576,7 @@
     ctx.arc(move.x, move.y, 9, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
+    drawLineMoveHandle();
 
     if (state.overlay === 'compass') {
       const radiusPx = compassRingRadius() * view.zoom;
@@ -719,7 +720,7 @@
     lockBtn.textContent = line.locked ? 'Unlock' : 'Lock';
     document.getElementById('line-hint').textContent = line.locked
       ? 'Locked. Unlock to change length or position.'
-      : 'Pinch to set length. Drag to move. Lock when done.';
+      : 'Pinch to set length. Drag anywhere to move. Lock when done.';
     layoutChrome();
   }
 
@@ -1098,7 +1099,7 @@
     closePanel();
     syncUi();
     draw();
-    toast('Pinch to set length. Drag to move. Lock when done.');
+    toast('Pinch to set length. Drag anywhere to move. Lock when done.');
   }
 
   function dropLineAtViewCenter(heading) {
@@ -1169,6 +1170,76 @@
     return Math.hypot(sx - move.x, sy - move.y) <= 18;
   }
 
+  function lineMoveHandlePoints(line) {
+    const center = photoToScreen(line.x, line.y);
+    const dir = headingDir(line.heading, state.fan.rot);
+    const screenDir = photoToScreen(line.x + dir.x * 40, line.y + dir.y * 40);
+    const dx = screenDir.x - center.x;
+    const dy = screenDir.y - center.y;
+    const len = Math.hypot(dx, dy) || 1;
+    return {
+      center,
+      move: { x: center.x - (dy / len) * 72, y: center.y + (dx / len) * 72 },
+    };
+  }
+
+  function hitLineMoveHandle(sx, sy) {
+    const line = selectedUnlockedLine();
+    if (!line || line.hidden) return false;
+    const { move } = lineMoveHandlePoints(line);
+    return Math.hypot(sx - move.x, sy - move.y) <= 18;
+  }
+
+  function drawLineMoveHandle() {
+    const line = selectedUnlockedLine();
+    if (!line || line.hidden) return;
+    const { center, move } = lineMoveHandlePoints(line);
+    ctx.save();
+    ctx.strokeStyle = '#ffe14a';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(center.x, center.y);
+    ctx.lineTo(move.x, move.y);
+    ctx.stroke();
+    ctx.fillStyle = '#ffe14a';
+    ctx.beginPath();
+    ctx.arc(move.x, move.y, 9, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#111';
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function nudgeSelectedLine(dx, dy) {
+    const line = selectedUnlockedLine();
+    if (!line) return;
+    pushHistory();
+    const origin = photoToScreen(line.x, line.y);
+    const next = screenToPhoto(origin.x + dx, origin.y + dy);
+    const label = photoToScreen(line.labelX, line.labelY);
+    const nextLabel = screenToPhoto(label.x + dx, label.y + dy);
+    line.x = next.x;
+    line.y = next.y;
+    line.labelX = nextLabel.x;
+    line.labelY = nextLabel.y;
+    draw();
+  }
+
+  function beginRelativeLineMove(line, p) {
+    pushHistory();
+    gesture = {
+      type: 'move-line',
+      id: line.id,
+      start: p,
+      origX: line.x,
+      origY: line.y,
+      origLabelX: line.labelX,
+      origLabelY: line.labelY,
+      moved: false,
+      closeOnTap: true,
+    };
+  }
+
   function nudgeFan(dx, dy) {
     if (!state.photo) return;
     pushHistory();
@@ -1233,30 +1304,29 @@
       draw();
       return;
     }
-    if (hitFanMoveHandle(p.x, p.y) || hitFanCenter(p.x, p.y)) {
-      pushHistory();
-      gesture = { type: 'fan', startPhoto: screenToPhoto(p.x, p.y), origX: state.fan.x, origY: state.fan.y };
+    const unlocked = selectedUnlockedLine();
+    if (unlocked && hitLineMoveHandle(p.x, p.y)) {
+      beginRelativeLineMove(unlocked, p);
+      gesture.closeOnTap = false;
       return;
     }
     const lineHit = hitLine(p.x, p.y);
-    if (lineHit) {
+    if (lineHit && (!unlocked || lineHit.id !== unlocked.id)) {
       selectedId = lineHit.id;
-      if (!lineHit.locked) {
-        pushHistory();
-        gesture = {
-          type: 'move-line',
-          id: lineHit.id,
-          startPhoto: screenToPhoto(p.x, p.y),
-          origX: lineHit.x,
-          origY: lineHit.y,
-          origLabelX: lineHit.labelX,
-          origLabelY: lineHit.labelY,
-        };
-      } else {
-        gesture = { type: 'select' };
-      }
+      if (!lineHit.locked) beginRelativeLineMove(lineHit, p);
+      else gesture = { type: 'select' };
+      if (gesture) gesture.closeOnTap = false;
       syncUi();
       draw();
+      return;
+    }
+    if (unlocked) {
+      beginRelativeLineMove(unlocked, p);
+      return;
+    }
+    if (hitFanMoveHandle(p.x, p.y) || hitFanCenter(p.x, p.y)) {
+      pushHistory();
+      gesture = { type: 'fan', startPhoto: screenToPhoto(p.x, p.y), origX: state.fan.x, origY: state.fan.y };
       return;
     }
     const labelHit = hitLabel(p.x, p.y);
@@ -1321,13 +1391,15 @@
     if (gesture.type === 'move-line') {
       const line = state.lines.find((item) => item.id === gesture.id);
       if (!line || line.locked) return;
-      const now = screenToPhoto(p.x, p.y);
-      const dx = now.x - gesture.startPhoto.x;
-      const dy = now.y - gesture.startPhoto.y;
-      line.x = gesture.origX + dx;
-      line.y = gesture.origY + dy;
-      line.labelX = gesture.origLabelX + dx;
-      line.labelY = gesture.origLabelY + dy;
+      gesture.moved = gesture.moved || Math.hypot(p.x - gesture.start.x, p.y - gesture.start.y) > 4;
+      const origin = photoToScreen(gesture.origX, gesture.origY);
+      const next = screenToPhoto(origin.x + (p.x - gesture.start.x), origin.y + (p.y - gesture.start.y));
+      const labelOrigin = photoToScreen(gesture.origLabelX, gesture.origLabelY);
+      const nextLabel = screenToPhoto(labelOrigin.x + (p.x - gesture.start.x), labelOrigin.y + (p.y - gesture.start.y));
+      line.x = next.x;
+      line.y = next.y;
+      line.labelX = nextLabel.x;
+      line.labelY = nextLabel.y;
       draw();
       return;
     }
@@ -1387,6 +1459,11 @@
         openPanel('scale');
       }
       scaleMode = false;
+    }
+    if (gesture && gesture.type === 'move-line' && !gesture.moved && gesture.closeOnTap && pointers.size === 0) {
+      history.pop();
+      syncUndo();
+      closePanel();
     }
     if (gesture && gesture.type === 'pan' && !gesture.moved && pointers.size === 0) {
       history.pop();
@@ -1480,6 +1557,12 @@
       btn.addEventListener('click', () => {
         const [dx, dy] = btn.dataset.nudge.split(',').map(Number);
         nudgeFan(dx, dy);
+      });
+    }
+    for (const btn of document.querySelectorAll('[data-line-nudge]')) {
+      btn.addEventListener('click', () => {
+        const [dx, dy] = btn.dataset.lineNudge.split(',').map(Number);
+        nudgeSelectedLine(dx, dy);
       });
     }
     document.getElementById('btn-photo').addEventListener('click', () => els.photoFile.click());
